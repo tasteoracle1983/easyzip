@@ -1,7 +1,0 @@
-﻿root_count=1
-thumb=15F09562AE05F39ED4E5FAC8A44660A83E4F574D valid=11/29/2031 01:31:02
-issuer=CN=RustZip Local Development subject=CN=RustZip Local Development
-basicconstraints=
-my_count=1
-my_thumb=15F09562AE05F39ED4E5FAC8A44660A83E4F574D
-my_basicconstraints=
