@@ -27,7 +27,7 @@ fn format_nt_time(nt: u64) -> Option<String> {
     let days = unix.div_euclid(86_400);
     let rem = unix.rem_euclid(86_400);
     let (y, mo, d) = civil_from_days(days);
-    Some(format_local(y, mo, d, (rem / 3600) as i64, ((rem % 3600) / 60) as i64))
+    Some(format_local(y, mo, d, rem / 3600, (rem % 3600) / 60))
 }
 
 pub struct SevenZArchiveReader {

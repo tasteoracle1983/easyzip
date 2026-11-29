@@ -178,7 +178,7 @@ pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
 pub fn detect_format(path: &Path) -> Result<ArchiveFormat> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
-    let mut magic = [0u8; 6];
+    let mut magic = [0u8; 8];
     let n = file.read(&mut magic)?;
     if n >= 4 && &magic[..4] == b"PK\x03\x04" {
         return Ok(ArchiveFormat::Zip);

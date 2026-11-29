@@ -7,10 +7,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{
-    AppHandle, Emitter, Manager, State, Theme, WindowEvent,
-};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Emitter, Manager, State, Theme, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use core_archive::{
@@ -100,7 +98,9 @@ fn preview_token() -> &'static String {
         use std::hash::{BuildHasher, Hasher};
         let mut h1 = std::collections::hash_map::RandomState::new().build_hasher();
         let mut h2 = std::collections::hash_map::RandomState::new().build_hasher();
-        h1.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        h1.write_u128(
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        );
         h2.write_u128(std::process::id() as u128);
         format!("{:016x}{:016x}", h1.finish(), h2.finish())
     })
@@ -240,9 +240,7 @@ fn preview_url(path: &Path) -> String {
         .strip_prefix(preview_root())
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| {
-            path.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default()
+            path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
         });
     format!(
         "http://preview.localhost/{}/{}",
@@ -273,18 +271,9 @@ const FIDELITY_CACHE_VERSION: u32 = 3;
 /// 优先 MS Office，找不到时依次尝试 WPS 对应组件。
 fn fidelity_family(ext: &str) -> Option<(&'static str, &'static str)> {
     match ext {
-        "doc" | "docx" => Some((
-            "word",
-            "Word.Application;KWPS.Application;WPS.Application",
-        )),
-        "xls" | "xlsx" => Some((
-            "excel",
-            "Excel.Application;KET.Application;ET.Application",
-        )),
-        "ppt" | "pptx" => Some((
-            "ppt",
-            "PowerPoint.Application;KWPP.Application;WPP.Application",
-        )),
+        "doc" | "docx" => Some(("word", "Word.Application;KWPS.Application;WPS.Application")),
+        "xls" | "xlsx" => Some(("excel", "Excel.Application;KET.Application;ET.Application")),
+        "ppt" | "pptx" => Some(("ppt", "PowerPoint.Application;KWPP.Application;WPP.Application")),
         _ => None,
     }
 }
@@ -295,7 +284,8 @@ fn fidelity_ps_script(family: &str) -> &'static str {
     match family {
         // 注意：Word 导出后进程常自行崩溃，Quit/Close 可能抛 RPC 异常——
         // 全部吞掉，成功与否由 Rust 侧检查 PDF 是否产出。
-        "word" => r#"
+        "word" => {
+            r#"
 $ErrorActionPreference = 'Stop'
 $app = $null
 foreach ($p in ($env:EZ_PROGIDS -split ';')) { try { $app = New-Object -ComObject $p; break } catch {} }
@@ -307,10 +297,12 @@ try {
   $doc.Close($false)
 } catch {}
 try { $app.Quit() } catch {}
-"#,
+"#
+        }
         // Excel：横向纸张 + 适应一页宽（Zoom=false 后 FitToPagesWide 才生效），
         // 否则宽表会被分页切成多段竖条，第一页只见前三列。
-        "excel" => r#"
+        "excel" => {
+            r#"
 $ErrorActionPreference = 'Stop'
 $app = $null
 foreach ($p in ($env:EZ_PROGIDS -split ';')) { try { $app = New-Object -ComObject $p; break } catch {} }
@@ -330,10 +322,12 @@ try {
   $wb.Close($false)
 } catch {}
 try { $app.Quit() } catch {}
-"#,
+"#
+        }
         // PowerPoint 的 ExportAsFixedFormat 枚举参数在 PS COM 晚绑定下无法传裸 int，
         // 改用 SaveAs(dst, 32)（ppSaveAsPDF）。
-        "ppt" => r#"
+        "ppt" => {
+            r#"
 $ErrorActionPreference = 'Stop'
 $app = $null
 foreach ($p in ($env:EZ_PROGIDS -split ';')) { try { $app = New-Object -ComObject $p; break } catch {} }
@@ -344,7 +338,8 @@ try {
   $pres.Close()
 } catch {}
 try { $app.Quit() } catch {}
-"#,
+"#
+        }
         _ => "",
     }
 }
@@ -362,8 +357,8 @@ fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String
     use std::hash::{Hash, Hasher};
 
     let src = Path::new(source);
-    let meta = std::fs::metadata(src)
-        .map_err(|_| "预览源文件已失效，请重新打开预览".to_string())?;
+    let meta =
+        std::fs::metadata(src).map_err(|_| "预览源文件已失效，请重新打开预览".to_string())?;
     let ext = Path::new(name)
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -391,10 +386,7 @@ fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String
     let tmp = dir.join(format!("{key}.partial.pdf"));
 
     if pdf.exists() && std::fs::metadata(&pdf).map(|m| m.len() > 0).unwrap_or(false) {
-        return Ok(FidelityView {
-            pdf_url: preview_url(&pdf),
-            cached: true,
-        });
+        return Ok(FidelityView { pdf_url: preview_url(&pdf), cached: true });
     }
 
     // 同一文件不允许并发转换
@@ -412,10 +404,7 @@ fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String
     fidelity_inflight().lock().unwrap().remove(&key);
     result?;
     std::fs::rename(&tmp, &pdf).map_err(|e| e.to_string())?;
-    Ok(FidelityView {
-        pdf_url: preview_url(&pdf),
-        cached: false,
-    })
+    Ok(FidelityView { pdf_url: preview_url(&pdf), cached: false })
 }
 
 fn run_fidelity_conversion(
@@ -424,9 +413,9 @@ fn run_fidelity_conversion(
     src: &Path,
     dst: &Path,
 ) -> Result<(), String> {
-    use std::process::{Command, Stdio};
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
 
     // CREATE_NO_WINDOW：后台转换不弹黑色控制台窗口
     #[cfg(windows)]
@@ -434,14 +423,7 @@ fn run_fidelity_conversion(
 
     let mut cmd = Command::new("powershell.exe");
     let cmd = cmd
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
         .env("EZ_SRC", src)
         .env("EZ_DST", dst)
         .env("EZ_PROGIDS", progids)
@@ -449,9 +431,7 @@ fn run_fidelity_conversion(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     let cmd = cmd.creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("无法启动 PowerShell：{e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动 PowerShell：{e}"))?;
 
     // 转换大文件可能要十几秒，给 3 分钟上限
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -478,9 +458,7 @@ fn run_fidelity_conversion(
 
     // 关键：Word 导出后进程常自行崩溃，PowerShell 退出时会被 COM 清理拖垮
     // （非零退出码 + stderr 为空）。成功与否只看 PDF 是否真的产出。
-    let output_ok = std::fs::metadata(dst)
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
+    let output_ok = std::fs::metadata(dst).map(|m| m.len() > 0).unwrap_or(false);
     if output_ok {
         return Ok(());
     }
@@ -496,11 +474,7 @@ fn run_fidelity_conversion(
         })
         .unwrap_or_default();
     let text = String::from_utf8_lossy(&stderr_bytes);
-    let tail = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("未知错误");
+    let tail = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("未知错误");
     if !status.success() {
         return Err(format!("Office 转换失败：{tail}"));
     }
@@ -946,7 +920,13 @@ fn default_true() -> bool {
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { resident: false, hotkey_enabled: true, autostart: false, last_format: None, last_level: None }
+        Self {
+            resident: false,
+            hotkey_enabled: true,
+            autostart: false,
+            last_format: None,
+            last_level: None,
+        }
     }
 }
 
@@ -1046,8 +1026,8 @@ fn drop_scope_is_browse() -> bool {
 fn clipboard_file_paths() -> Vec<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt as _;
-    use windows::Win32::System::Ole::CF_HDROP;
     use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Ole::CF_HDROP;
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
     let mut out = Vec::new();
@@ -1125,19 +1105,16 @@ fn process_native_drop(app: &AppHandle, paths: &[PathBuf]) -> bool {
     }
     // 浏览归档视图（含最小化状态）→ 让给前端"添加进包"，语义与可见时一致
     let main = app.get_webview_window("main");
-    let visible = main
-        .as_ref()
-        .map(|w| w.is_visible().unwrap_or(false))
-        .unwrap_or(false);
+    let visible = main.as_ref().map(|w| w.is_visible().unwrap_or(false)).unwrap_or(false);
     if visible && drop_scope_is_browse() {
         return false;
     }
     // 来自任务栏的拖放：恢复窗口让用户看到进度条与结果
-    if let Some(w) = main.as_ref() {
-        if w.is_minimized().unwrap_or(false) {
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-        }
+    if let Some(w) = main.as_ref()
+        && w.is_minimized().unwrap_or(false)
+    {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
     }
     let app = app.clone();
     let owned = paths.to_vec();
@@ -1167,17 +1144,14 @@ mod taskbar_drop {
     use std::ptr;
     use std::sync::OnceLock;
     use tauri::{AppHandle, Manager};
-    use windows::core::{implement, Ref};
     use windows::Win32::Foundation::{HWND, POINTL};
-    use windows::Win32::System::Com::{
-        DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL,
-    };
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
     use windows::Win32::System::Ole::{
-        CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
-        RegisterDragDrop,
+        CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, IDropTarget, IDropTarget_Impl, RegisterDragDrop,
     };
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
     use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+    use windows::core::{Ref, implement};
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -1200,31 +1174,33 @@ mod taskbar_drop {
     }
 
     unsafe fn extract_paths(data_obj: &Ref<'_, IDataObject>) -> Vec<PathBuf> {
-        let Some(obj) = data_obj.as_ref() else {
-            return Vec::new();
-        };
-        let fmt = FORMATETC {
-            cfFormat: CF_HDROP.0,
-            ptd: ptr::null_mut(),
-            dwAspect: DVASPECT_CONTENT.0,
-            lindex: -1,
-            tymed: TYMED_HGLOBAL.0 as u32,
-        };
-        let Ok(medium) = (unsafe { obj.GetData(&fmt) }) else {
-            return Vec::new();
-        };
-        let hdrop = HDROP(medium.u.hGlobal.0 as _);
-        // 0xFFFFFFFF 表示查询条目总数
-        let count = unsafe { DragQueryFileW(hdrop, 0xFFFFFFFF, None) };
-        let mut out = Vec::with_capacity(count as usize);
-        for i in 0..count {
-            let n = unsafe { DragQueryFileW(hdrop, i, None) } as usize;
-            let mut buf = vec![0u16; n + 1];
-            unsafe { DragQueryFileW(hdrop, i, Some(&mut buf)) };
-            out.push(OsString::from_wide(&buf[..n]).into());
+        unsafe {
+            let Some(obj) = data_obj.as_ref() else {
+                return Vec::new();
+            };
+            let fmt = FORMATETC {
+                cfFormat: CF_HDROP.0,
+                ptd: ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            let Ok(medium) = obj.GetData(&fmt) else {
+                return Vec::new();
+            };
+            let hdrop = HDROP(medium.u.hGlobal.0 as _);
+            // 0xFFFFFFFF 表示查询条目总数
+            let count = DragQueryFileW(hdrop, 0xFFFFFFFF, None);
+            let mut out = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let n = DragQueryFileW(hdrop, i, None) as usize;
+                let mut buf = vec![0u16; n + 1];
+                DragQueryFileW(hdrop, i, Some(&mut buf));
+                out.push(OsString::from_wide(&buf[..n]).into());
+            }
+            DragFinish(hdrop);
+            out
         }
-        unsafe { DragFinish(hdrop) };
-        out
     }
 
     #[implement(IDropTarget)]
@@ -1285,13 +1261,11 @@ fn unique_path(candidate: &Path) -> PathBuf {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "archive".into());
-    let ext = candidate
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let ext = candidate.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let dir = candidate.parent().unwrap_or(Path::new("."));
     for i in 1u32.. {
-        let name = if ext.is_empty() { format!("{stem}({i})") } else { format!("{stem}({i}).{ext}") };
+        let name =
+            if ext.is_empty() { format!("{stem}({i})") } else { format!("{stem}({i}).{ext}") };
         let p = dir.join(name);
         if !p.exists() {
             return p;
@@ -1301,12 +1275,7 @@ fn unique_path(candidate: &Path) -> PathBuf {
 }
 
 fn desktop_notify(app: &AppHandle, title: &str, body: &str) {
-    let _ = app
-        .notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .show();
+    let _ = app.notification().builder().title(title).body(body).show();
 }
 
 fn is_password_error(msg: &str) -> bool {
@@ -1320,14 +1289,11 @@ fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
         return;
     }
     // 只考虑同一目录的场景；跨目录时以第一项所在目录为准
-    let dir = paths[0]
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = paths[0].parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let all_archives = paths.iter().all(|p| is_archive_file(p));
 
     if all_archives {
-        let total = paths.len();
+        let _total = paths.len();
         let mut ok = 0usize;
         let mut failed = 0usize;
         let mut first_err = String::new();
@@ -1343,11 +1309,7 @@ fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
             }
         }
         if failed == 0 {
-            desktop_notify(
-                app,
-                "EasyZip 解压完成",
-                &format!("{ok} 个压缩包已就地解压（原目录）"),
-            );
+            desktop_notify(app, "EasyZip 解压完成", &format!("{ok} 个压缩包已就地解压（原目录）"));
         } else {
             desktop_notify(
                 app,
@@ -1505,15 +1467,13 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
             // 原子落位
             let place = match &final_target {
                 DropPlacement::Root(s, target) => {
-                    // 把 staging 里的根目录移动到目标位置
-                    let mut children = std::fs::read_dir(s).map_err(|e| e.to_string())?;
-                    let mut moved = false;
-                    for child in children.by_ref().flatten() {
+                    // 把 staging 里的根目录逐项移动到目标位置
+                    let children = std::fs::read_dir(s).map_err(|e| e.to_string())?;
+                    for child in children.flatten() {
                         let _ = std::fs::rename(child.path(), target);
-                        moved = true;
                     }
                     let _ = std::fs::remove_dir(s);
-                    Ok(if moved { target.clone() } else { target.clone() })
+                    Ok(target.clone())
                 }
                 DropPlacement::Folder(s, target) => {
                     std::fs::rename(s, target).map(|()| target.clone()).map_err(|e| e.to_string())
@@ -1628,8 +1588,7 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
                     },
                 );
             });
-            let mut writer =
-                create_writer_with_progress(&output, &options, Some(progress))?;
+            let mut writer = create_writer_with_progress(&output, &options, Some(progress))?;
             for f in &files {
                 if flag.load(Ordering::SeqCst) {
                     anyhow::bail!("操作已取消");
@@ -1688,11 +1647,7 @@ fn human_size(bytes: u64) -> String {
         v /= 1024.0;
         u += 1;
     }
-    if u == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{v:.1} {}", UNITS[u])
-    }
+    if u == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", UNITS[u]) }
 }
 
 /// 任务栏进度条：跟随任务事件更新（Windows 任务栏原生进度）。
@@ -1940,11 +1895,11 @@ pub fn run() {
         // 主页拖放不再由 Rust 接管：拖放事件透传给前端（单压缩包=打开，其余=压缩向导）；
         // 无感压缩/解压由全局热键 Ctrl+Alt+Z（读剪贴板）承担
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if resident_enabled() {
-                    api.prevent_close();
-                    let _ = window.minimize();
-                }
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && resident_enabled()
+            {
+                api.prevent_close();
+                let _ = window.minimize();
             }
         })
         .register_uri_scheme_protocol("preview", |_ctx, request| {
@@ -1972,10 +1927,7 @@ pub fn run() {
                 })
                 .collect();
             let bad = |msg: &str| {
-                tauri::http::Response::builder()
-                    .status(403)
-                    .body(msg.as_bytes().to_vec())
-                    .unwrap()
+                tauri::http::Response::builder().status(403).body(msg.as_bytes().to_vec()).unwrap()
             };
             if segs.first().map(String::as_str) != Some(preview_token().as_str()) {
                 return bad("forbidden");

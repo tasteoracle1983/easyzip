@@ -5,7 +5,8 @@
 //!   （`create_writer` / `modify_archive` 会在 Rar 分支上 bail）。
 //! - 条目名仍可能是 `..\evil` 类路径，逐条 `safe_join` + `ensure_within`。
 
-use std::path::{Path, PathBuf};use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
@@ -48,21 +49,22 @@ fn map_error(e: UnrarError, path: &Path, has_password: bool) -> anyhow::Error {
             anyhow::anyhow!("不是有效的 RAR 文件：{}", path.display())
         }
         (When::Open, Code::EOpen) => {
-            anyhow::anyhow!("无法打开 RAR 文件（可能是多卷的后续卷，请打开第一卷）：{}", path.display())
+            anyhow::anyhow!(
+                "无法打开 RAR 文件（可能是多卷的后续卷，请打开第一卷）：{}",
+                path.display()
+            )
         }
         _ => anyhow::anyhow!("RAR 解析失败：{detail}"),
     }
 }
 
 fn list_entries(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>> {
-    let mut archive = open_list(path, password).map_err(|e| map_error(e, path, password.is_some()))?;
+    let mut archive =
+        open_list(path, password).map_err(|e| map_error(e, path, password.is_some()))?;
 
     let mut out = Vec::new();
     loop {
-        match archive
-            .read_header()
-            .map_err(|e| map_error(e, path, password.is_some()))?
-        {
+        match archive.read_header().map_err(|e| map_error(e, path, password.is_some()))? {
             None => break,
             Some(header) => {
                 let h = header.entry();
@@ -74,11 +76,9 @@ fn list_entries(path: &Path, password: Option<&str>) -> Result<Vec<ArchiveEntry>
                     ((dos_date >> 5) & 0xF) as i64,
                     (dos_date & 0x1F) as i64,
                 );
-                let (hh, mi) = (
-                    (dos_time >> 11) as i64,
-                    ((dos_time >> 5) & 0x3F) as i64,
-                );
-                let mtime = if mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && hh < 24 && mi < 60 {
+                let (hh, mi) = ((dos_time >> 11) as i64, ((dos_time >> 5) & 0x3F) as i64);
+                let mtime = if (1..=12).contains(&mo) && (1..=31).contains(&d) && hh < 24 && mi < 60
+                {
                     Some(format_local(y, mo, d, hh, mi))
                 } else {
                     None
@@ -137,16 +137,13 @@ fn extract_entries(
     on_progress: &ProgressFn,
 ) -> Result<u64> {
     std::fs::create_dir_all(dest_root)?;
-    let mut archive = open_process(path, password)
-        .map_err(|e| map_error(e, path, password.is_some()))?;
+    let mut archive =
+        open_process(path, password).map_err(|e| map_error(e, path, password.is_some()))?;
     let mut written = 0u64;
 
     loop {
         is_cancelled(cancel)?;
-        match archive
-            .read_header()
-            .map_err(|e| map_error(e, path, password.is_some()))?
-        {
+        match archive.read_header().map_err(|e| map_error(e, path, password.is_some()))? {
             None => break,
             Some(header) => {
                 // 先取出需要的字段，避免与 header 的所有权冲突
@@ -155,9 +152,10 @@ fn extract_entries(
                 let size = header.entry().unpacked_size;
 
                 let hit = wanted.is_none()
-                    || wanted.unwrap().iter().any(|w| {
-                        w.to_string_lossy().replace('\\', "/") == name
-                    });
+                    || wanted
+                        .unwrap()
+                        .iter()
+                        .any(|w| w.to_string_lossy().replace('\\', "/") == name);
 
                 if !hit {
                     archive = header.skip().map_err(|e| map_error(e, path, password.is_some()))?;
@@ -213,14 +211,7 @@ impl ArchiveReader for RarArchiveReader {
     fn extract_selected(&mut self, rels: &[PathBuf], dest_root: &Path) -> Result<u64> {
         let cancel = Arc::new(AtomicBool::new(false));
         let noop: ProgressFn = Box::new(|_, _| {});
-        extract_entries(
-            &self.path,
-            self.password.as_deref(),
-            Some(rels),
-            dest_root,
-            &cancel,
-            &noop,
-        )
+        extract_entries(&self.path, self.password.as_deref(), Some(rels), dest_root, &cancel, &noop)
     }
 }
 
@@ -228,10 +219,12 @@ impl ArchiveReader for RarArchiveReader {
 mod tests {
     #[test]
     fn rejects_rar_write() {
-        assert!(crate::create_writer(
-            std::path::Path::new("nope.rar"),
-            &crate::CompressOptions { format: crate::ArchiveFormat::Rar, ..Default::default() }
-        )
-        .is_err());
+        assert!(
+            crate::create_writer(
+                std::path::Path::new("nope.rar"),
+                &crate::CompressOptions { format: crate::ArchiveFormat::Rar, ..Default::default() }
+            )
+            .is_err()
+        );
     }
 }

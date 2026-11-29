@@ -44,10 +44,9 @@ fn register_progid(cli: &Path, icon: &str, open_cmd: &str) -> Result<()> {
     // "打开方式"列表的图标取自 command 指向的 exe。CLI exe 无图标资源，
     // 因此用有图标的 GUI exe 直接打开（GUI 支持 --open 参数）。
     let gui_exe = find_gui(cli).unwrap_or_else(|| cli.to_path_buf());
-    let open_target_is_gui = gui_exe
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("easyzip-gui.exe") || n.eq_ignore_ascii_case("EasyZip.exe"));
+    let open_target_is_gui = gui_exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        n.eq_ignore_ascii_case("easyzip-gui.exe") || n.eq_ignore_ascii_case("EasyZip.exe")
+    });
     let progid_open = if open_target_is_gui {
         format!("\"{}\" --open \"%1\"", gui_exe.to_string_lossy())
     } else {
@@ -119,10 +118,9 @@ fn set_verb(
 /// 发布后 GUI 会传 `easyzip-gui.exe`，此时必须改用同目录的 `easyzip.exe`，
 /// 否则右键菜单会指向一个会被卸载/移动的路径。
 fn resolve_cli(exe: &Path) -> PathBuf {
-    let is_gui = exe
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("easyzip-gui.exe") || n.eq_ignore_ascii_case("EasyZip.exe"));
+    let is_gui = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        n.eq_ignore_ascii_case("easyzip-gui.exe") || n.eq_ignore_ascii_case("EasyZip.exe")
+    });
     if is_gui {
         let sibling = exe.with_file_name("easyzip.exe");
         if sibling.is_file() {

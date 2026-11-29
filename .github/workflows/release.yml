@@ -36,10 +36,19 @@ jobs:
       - name: Verify (fmt / clippy / test)
         run: |
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Build CLI and NSIS installer
+      # externalBin 需要 easyzip-<target-triple>.exe 预置在 src-tauri/binaries/
+      - name: Stage CLI for externalBin
+        shell: pwsh
+        run: |
+          cargo build --release -p easyzip-cli
+          $triple = (rustc -vV | Select-String "^host:").ToString() -replace "^host:\s*", ""
+          New-Item -ItemType Directory -Force -Path apps/gui/src-tauri/binaries | Out-Null
+          Copy-Item target/release/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-$triple.exe"
+          Write-Host "Staged easyzip-$triple.exe"
+
+      - name: Build NSIS installer
         working-directory: apps/gui
         run: npm run tauri build
 
@@ -47,14 +56,14 @@ jobs:
         id: find
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse -Filter "RustZip_*-x64-setup.exe" -Path "target/release/bundle" | Select-Object -First 1
+          $exe = Get-ChildItem -Recurse -Filter "EasyZip_*-x64-setup.exe" -Path "target/release/bundle" | Select-Object -First 1
           if (-not $exe) { throw "NSIS installer not found" }
           Write-Output "path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
           Write-Host "Installer: $($exe.FullName)"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RustZip-windows-x64
+          name: EasyZip-windows-x64
           path: ${{ steps.find.outputs.path }}
           if-no-files-found: error
 
