@@ -23,6 +23,18 @@ jobs:
         with:
           workspaces: .
 
+      # Windows runner 自带的 Defender 会把无签名 NSIS 安装包当木马静默隔离，
+      # 导致后续"找不到安装包"——先对 target 目录加排除（runner 有管理员权限）
+      - name: Add Defender exclusion for build output
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath (Join-Path $env:GITHUB_WORKSPACE "target") -ErrorAction Stop
+            Write-Host "Defender exclusion added for target/"
+          } catch {
+            Write-Host "Defender exclusion failed (non-fatal): $($_.Exception.Message)"
+          }
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -69,12 +81,26 @@ jobs:
         id: find
         shell: pwsh
         run: |
-          # 注意：不能用 -Filter "EasyZip_*-x64-setup.exe"——FindFirstFile 对
-          # 中段 * + 连字符的模式会失灵（本机与 CI 均复现），改用 -like 过滤
-          $exe = Get-ChildItem -Recurse -File -Path "target/release/bundle" |
-            Where-Object { $_.Name -like "EasyZip_*-x64-setup.exe" } |
+          # NOTE: do NOT use -Filter "EasyZip_*-x64-setup.exe" here. FindFirstFile
+          # (which -Filter uses) fails to match patterns with a mid-string wildcard
+          # followed by a hyphen; reproduced on both local and CI. Use -match.
+          Write-Host "PWD=$PWD"
+          $nsis = "target/release/bundle/nsis"
+          if (Test-Path $nsis) {
+            Get-ChildItem $nsis -Force | ForEach-Object { Write-Host "  nsis dir entry: $($_.Name) ($($_.Length) bytes)" }
+          } else {
+            Write-Host "NSIS DIR MISSING: $nsis -- listing bundle/ recursively:"
+            if (Test-Path "target/release/bundle") {
+              Get-ChildItem -Recurse -Path "target/release/bundle" -Force |
+                ForEach-Object { Write-Host "  entry: $($_.FullName)" }
+            } else {
+              Write-Host "bundle dir does not exist either"
+            }
+          }
+          $exe = Get-ChildItem -Path $nsis -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "^EasyZip_.*_x64-setup\.exe$" } |
             Select-Object -First 1
-          if (-not $exe) { throw "NSIS installer not found" }
+          if (-not $exe) { throw "NSIS installer not found in $nsis" }
           Write-Output "path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
           Write-Host "Installer: $($exe.FullName)"
 
