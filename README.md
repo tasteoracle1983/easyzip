@@ -33,6 +33,8 @@ EasyZip 用 Rust + Tauri 2 构建：安装包 5.7 MB、原生性能、不夹带�
 
 从 [Releases](https://github.com/tasteoracle1983/easyzip/releases) 下载 `EasyZip_*-x64-setup.exe` 安装即可（含 GUI、CLI 与右键菜单注册；卸载自动清理全部注册项）。
 
+Windows 安装包通过 **SignPath Foundation** 的开源签名计划进行代码签名（申请审核中）。
+
 ## 从源码构建
 
 前置条件：Rust 1.93+、Node.js 22+、Windows 10/11 + WebView2。
@@ -78,6 +80,10 @@ easyzip/
 ├── shellext/                # Win11 一级菜单 COM DLL + MSIX 稀疏包
 └── scripts/package.ps1      # 一键打包
 ```
+
+## 隐私
+
+EasyZip 是本地软件：**不收集、不上传任何用户数据**，无遥测、无崩溃上报、无网络请求（唯一例外是检查更新，且默认关闭）。所有设置与临时文件仅保存在本机 `%LOCALAPPDATA%\EasyZip` 与应用数据目录，卸载程序文件时自动清理，用户文档不受影响。
 
 ## 许可
 

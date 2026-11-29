@@ -33,19 +33,32 @@ jobs:
         working-directory: apps/gui
         run: npm ci
 
-      - name: Verify (fmt / clippy / test)
+      # generate_context! 宏在编译期嵌入 dist，externalBin 的 build script
+      # 要求 binaries/easyzip-<triple>.exe 存在——都要先于任何 cargo 编译
+      - name: Build frontend (dist)
+        working-directory: apps/gui
+        run: npm run build
+
+      - name: Stage CLI for externalBin
+        shell: pwsh
+        run: |
+          cargo build -p easyzip-cli
+          New-Item -ItemType Directory -Force -Path apps/gui/src-tauri/binaries | Out-Null
+          Copy-Item target/debug/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-x86_64-pc-windows-msvc.exe"
+          Write-Host "Staged easyzip-x86_64-pc-windows-msvc.exe (debug, for compile)"
+
+      - name: Verify (fmt / test)
         run: |
           cargo fmt --all -- --check
           cargo test --workspace
 
-      # externalBin 需要 easyzip-<target-triple>.exe 预置在 src-tauri/binaries/
-      - name: Stage CLI for externalBin
+      # 正式打包用的 CLI 用 release 构建
+      - name: Stage CLI for externalBin (release)
         shell: pwsh
         run: |
           cargo build --release -p easyzip-cli
           $triple = (rustc -vV | Select-String "^host:").ToString() -replace "^host:\s*", ""
-          New-Item -ItemType Directory -Force -Path apps/gui/src-tauri/binaries | Out-Null
-          Copy-Item target/release/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-$triple.exe"
+          Copy-Item target/release/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-$triple.exe" -Force
           Write-Host "Staged easyzip-$triple.exe"
 
       - name: Build NSIS installer
