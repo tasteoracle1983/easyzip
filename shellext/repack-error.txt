@@ -1,0 +1,43 @@
+﻿PACK
+Microsoft (R) MakeAppx Tool
+
+Version 10.0.26100.9457
+
+Copyright (C) Microsoft. All rights reserved.
+
+
+
+The path (/p) parameter is: "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build\RustZip.ContextMenu.msix"
+
+The content directory (/d) parameter is: "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging"
+
+Enumerating files from directory "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging"
+
+Packing 8 file(s) in "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging" (content directory) to "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build\RustZip.ContextMenu.msix" (output file name).
+
+Memory limit defaulting to 16683558912 bytes.
+
+Using "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\AppxManifest.xml" as the manifest for the package.
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\rustzip.exe" as a payload file.  Its path in the package will be "rustzip.exe".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\rustzip-cli.txt" as a payload file.  Its path in the package will be "rustzip-cli.txt".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\rustzip-gui.txt" as a payload file.  Its path in the package will be "rustzip-gui.txt".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\RustZipShellExt.dll" as a payload file.  Its path in the package will be "RustZipShellExt.dll".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\Assets\StoreLogo.png" as a payload file.  Its path in the package will be "Assets\StoreLogo.png".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\Assets\Square44x44Logo.png" as a payload file.  Its path in the package will be "Assets\Square44x44Logo.png".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\Assets\Square150x150Logo.png" as a payload file.  Its path in the package will be "Assets\Square150x150Logo.png".
+
+Package creation succeeded.
+
+MSIX_OK size=1874540
+SIGN
+Done Adding Additional Store
+Successfully signed: C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build\RustZip.ContextMenu.msix
+
+SIGNED

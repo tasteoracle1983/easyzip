@@ -1,0 +1,89 @@
+﻿STAGING
+cli=C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\target\release\rustzip.exe
+gui=C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\target\release\rustzip-gui.exe
+CERT
+cert exists thumbprint=15F09562AE05F39ED4E5FAC8A44660A83E4F574D
+Root "受信任的根证书颁发机构"
+签名与公钥匹配
+相关证书:
+
+精确匹配:
+元素 0:
+序列号: 1b7ceea0b7bbac904f9a5447739b4195
+颁发者: CN=RustZip Local Development
+ NotBefore: 2026/11/29 1:21
+ NotAfter: 2031/11/29 1:31
+使用者: CN=RustZip Local Development
+签名与公钥匹配
+根证书: 使用者与颁发者匹配
+证书哈希(sha1): 15f09562ae05f39ed4e5fac8a44660a83e4f574d
+
+证书 "RustZip Local Development" 已经在存储中。
+CertUtil: -addstore 命令成功完成。
+cert trusted
+PACK
+Microsoft (R) MakeAppx Tool
+
+Version 10.0.26100.9457
+
+Copyright (C) Microsoft. All rights reserved.
+
+
+
+The path (/p) parameter is: "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build\RustZip.ContextMenu.msix"
+
+The content directory (/d) parameter is: "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging"
+
+Enumerating files from directory "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging"
+
+Packing 8 file(s) in "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging" (content directory) to "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build\RustZip.ContextMenu.msix" (output file name).
+
+Memory limit defaulting to 16683558912 bytes.
+
+Using "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\AppxManifest.xml" as the manifest for the package.
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\rustzip.exe" as a payload file.  Its path in the package will be "rustzip.exe".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\RustZipShellExt.dll" as a payload file.  Its path in the package will be "RustZipShellExt.dll".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\Assets\Square150x150Logo.png" as a payload file.  Its path in the package will be "Assets\Square150x150Logo.png".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\Assets\Square44x44Logo.png" as a payload file.  Its path in the package will be "Assets\Square44x44Logo.png".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\Assets\StoreLogo.png" as a payload file.  Its path in the package will be "Assets\StoreLogo.png".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\rustzip-cli.txt" as a payload file.  Its path in the package will be "rustzip-cli.txt".
+
+Processing "\\?\C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\staging\rustzip-gui.txt" as a payload file.  Its path in the package will be "rustzip-gui.txt".
+
+Package creation succeeded.
+
+MSIX_OK size=1893593
+SIGN
+Done Adding Additional Store
+Successfully signed: C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build\RustZip.ContextMenu.msix
+
+SIGNED
+ADD_PACKAGE
+ERROR: 部署失败，原因是 HRESULT: 0x800B0109, 已处理证书链，但是在不受信任提供程序信任的根证书中终止。
+
+错误 0x800B0109: 应用包或捆绑包中的签名的根证书必须是受信任的证书。
+
+注意: 有关其他信息，请在事件日志中查找 [ActivityId] d23ac624-7ef1-0003-a4da-5fd2f17edd01，或使用命令行 Get-AppPackageLog -ActivityID d23ac624-7ef1-0003-a4da-5fd2f17edd01
+
+powershell.exe : Add-AppxPackage : 部署失败，原因是 HRESULT: 0x800B0109, 已处理证书链，但是在不受信任提供程序信任的根证书中终止。
+所在位置 行:1 字符: 1
++ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Tas ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Add-AppxPackage...任提供程序信任的根证书中终止。:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+错误 0x800B0109: 应用包或捆绑包中的签名的根证书必须是受信任的证书。
+注意: 有关其他信息，请在事件日志中查找 [ActivityId] d23ac624-7ef1-0003-a4da-5fd2f17edd01，或使用命令行 Get-AppPackageLo
+g -ActivityID d23ac624-7ef1-0003-a4da-5fd2f17edd01
+所在位置 C:\Users\TasteOracle\WorkBuddy\2026-11-28-21-06-52\rustzip\shellext\build-msix.ps1:93 字符: 3
++   Add-AppxPackage -Path $msix -ExternalLocation $staging -ErrorAction ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\TasteO...ontextMenu.msix:String) [Add-AppxPackage], Exception
+    + FullyQualifiedErrorId : DeploymentError,Microsoft.Windows.Appx.PackageManager.Commands.AddAppxPackageCommand
+ 

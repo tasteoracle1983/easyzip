@@ -1,0 +1,4 @@
+LIBRARY "EasyZipShellExt"
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

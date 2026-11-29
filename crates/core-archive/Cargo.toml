@@ -1,0 +1,21 @@
+[package]
+name = "core-archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+zip.workspace = true
+sevenz-rust2.workspace = true
+unrar.workspace = true
+walkdir.workspace = true
+encoding_rs.workspace = true
+tempfile = "3"
+core-security = { path = "../core-security" }
+
+[dev-dependencies]
+zip.workspace = true

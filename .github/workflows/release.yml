@@ -1,0 +1,66 @@
+name: Release (Windows)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build NSIS installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/gui
+        run: npm ci
+
+      - name: Verify (fmt / clippy / test)
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build CLI and NSIS installer
+        working-directory: apps/gui
+        run: npm run tauri build
+
+      - name: Locate installer
+        id: find
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter "RustZip_*-x64-setup.exe" -Path "target/release/bundle" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer not found" }
+          Write-Output "path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+          Write-Host "Installer: $($exe.FullName)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RustZip-windows-x64
+          path: ${{ steps.find.outputs.path }}
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (tag pushes)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.find.outputs.path }}
+          draft: true

@@ -1,0 +1,297 @@
+//! 归档格式抽象层：统一 ZIP / 7Z / RAR(只读) 的读写接口。
+//!
+//! - ZIP：读写、AES-256、GBK 文件名兜底、ZIP64。
+//! - 7Z：读写、AES-256（含加密头）、LZMA2、solid block 流式解压。
+//! - RAR：只读（官方 UnRAR 库），RAR4/RAR5、加密、多卷；
+//!   版权限制不支持创建/修改。
+//!
+//! 所有解压入口强制经过 core-security 的路径校验。
+
+mod counting;
+mod filename;
+mod modify;
+mod rar_reader;
+mod sevenz_reader;
+mod sevenz_writer;
+mod zip_reader;
+mod zip_writer;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+pub use filename::{decode_zip_name, is_utf8_flag_set};
+pub use modify::{ModifyRequest, modify_archive};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArchiveFormat {
+    Zip,
+    SevenZ,
+    /// 只读：官方 UnRAR 库解压端。
+    Rar,
+}
+
+impl ArchiveFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Zip => "zip",
+            Self::SevenZ => "7z",
+            Self::Rar => "rar",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ArchiveEntry {
+    pub relative_path: PathBuf,
+    pub is_dir: bool,
+    pub size: u64,
+    pub compressed_size: u64,
+    /// 条目最后修改时间，已格式化为 "YYYY-MM-DD HH:mm"（本地时间语义）；无法取得时为 None
+    pub mtime: Option<String>,
+}
+
+/// UNIX 秒 → (年, 月, 日)（civil_from_days 算法）
+pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// 由日期时间分量直接格式化（不做时区换算，分量即本地时间语义）
+pub(crate) fn format_local(y: i64, mo: i64, d: i64, h: i64, mi: i64) -> String {
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}")
+}
+
+#[derive(Debug, Clone)]
+pub struct CompressOptions {
+    pub format: ArchiveFormat,
+    pub level: i64,
+    pub password: Option<String>,
+}
+
+impl Default for CompressOptions {
+    fn default() -> Self {
+        Self { format: ArchiveFormat::Zip, level: 6, password: None }
+    }
+}
+
+pub type ProgressFn = Box<dyn Fn(u64, u64) + Send>;
+
+/// 压缩进度回调：参数是「已读源字节」的累计值。
+pub type ByteProgress = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
+
+pub trait ArchiveWriter {
+    fn add_file(&mut self, abs: &Path, rel: &Path) -> Result<()>;
+    fn add_dir(&mut self, abs: &Path, rel: &Path) -> Result<()>;
+    fn finish(&mut self) -> Result<()>;
+}
+
+pub trait ArchiveReader {
+    fn entries(&self) -> Vec<ArchiveEntry>;
+    fn extract_one(&mut self, rel: &Path, dest_root: &Path) -> Result<u64>;
+    fn extract_all(
+        &mut self,
+        dest_root: &Path,
+        cancel: Arc<AtomicBool>,
+        on_progress: ProgressFn,
+    ) -> Result<()>;
+
+    /// 只解压指定条目。默认实现逐条调用 `extract_one`；
+    /// solid 7Z 会覆盖此方法，用单次遍历完成，避免重复解码整个块。
+    fn extract_selected(&mut self, rels: &[PathBuf], dest_root: &Path) -> Result<u64> {
+        let mut total = 0;
+        for rel in rels {
+            total += self.extract_one(rel, dest_root)?;
+        }
+        Ok(total)
+    }
+}
+
+/// 待压缩条目：绝对路径、归档内相对路径、原始大小、是否为目录。
+#[derive(Debug, Clone)]
+pub struct PendingFile {
+    pub abs: PathBuf,
+    pub rel: PathBuf,
+    pub size: u64,
+    pub is_dir: bool,
+}
+
+/// 递归展开待压缩路径，返回扁平的条目清单。
+///
+/// **目录本身也会作为一个条目返回**（`is_dir = true`，`size = 0`），
+/// 这样嵌套的空目录不会在归档里消失；调用方按返回顺序逐个写入即可，
+/// 不需要写入器再做第二次递归。
+pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
+    let mut out = Vec::new();
+
+    for input in inputs {
+        let name = input
+            .file_name()
+            .with_context(|| format!("无法取得路径的文件名：{}", input.display()))?;
+
+        if input.is_file() {
+            let size = std::fs::metadata(input)?.len();
+            out.push(PendingFile {
+                abs: input.clone(),
+                rel: PathBuf::from(name),
+                size,
+                is_dir: false,
+            });
+        } else if input.is_dir() {
+            out.push(PendingFile {
+                abs: input.clone(),
+                rel: PathBuf::from(name),
+                size: 0,
+                is_dir: true,
+            });
+            for entry in walkdir::WalkDir::new(input).min_depth(1).follow_links(false) {
+                let entry = entry?;
+                let rel = Path::new(name).join(entry.path().strip_prefix(input)?);
+                let is_dir = entry.file_type().is_dir();
+                out.push(PendingFile {
+                    abs: entry.path().to_path_buf(),
+                    rel,
+                    size: if is_dir { 0 } else { entry.metadata()?.len() },
+                    is_dir,
+                });
+            }
+        } else {
+            bail!("路径不存在或不是普通文件/目录：{}", input.display());
+        }
+    }
+
+    Ok(out)
+}
+
+/// 探测归档格式（按魔数优先，扩展名兜底）。
+pub fn detect_format(path: &Path) -> Result<ArchiveFormat> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut magic = [0u8; 6];
+    let n = file.read(&mut magic)?;
+    if n >= 4 && &magic[..4] == b"PK\x03\x04" {
+        return Ok(ArchiveFormat::Zip);
+    }
+    if n >= 6 && &magic[..6] == b"7z\xBC\xAF\x27\x1C" {
+        return Ok(ArchiveFormat::SevenZ);
+    }
+    if n >= 7 && &magic[..7] == b"Rar!\x1A\x07" {
+        return Ok(ArchiveFormat::Rar);
+    }
+    match path.extension().and_then(|s| s.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("zip") => Ok(ArchiveFormat::Zip),
+        Some(ext) if ext.eq_ignore_ascii_case("7z") => Ok(ArchiveFormat::SevenZ),
+        Some(ext) if ext.eq_ignore_ascii_case("rar") => Ok(ArchiveFormat::Rar),
+        _ => bail!("无法识别归档格式：{}", path.display()),
+    }
+}
+
+pub fn create_writer(path: &Path, options: &CompressOptions) -> Result<Box<dyn ArchiveWriter>> {
+    create_writer_with_progress(path, options, None)
+}
+
+/// 创建写入器，并可选地按「已读源字节」上报进度。
+pub fn create_writer_with_progress(
+    path: &Path,
+    options: &CompressOptions,
+    progress: Option<ByteProgress>,
+) -> Result<Box<dyn ArchiveWriter>> {
+    match options.format {
+        ArchiveFormat::Zip => {
+            Ok(Box::new(zip_writer::ZipArchiveWriter::create(path, options, progress)?))
+        }
+        ArchiveFormat::SevenZ => {
+            Ok(Box::new(sevenz_writer::SevenZArchiveWriter::create(path, options, progress)?))
+        }
+        ArchiveFormat::Rar => bail!("RAR 为只读格式（版权限制），EasyZip 不支持创建 RAR 归档"),
+    }
+}
+
+pub fn open_reader(path: &Path, password: Option<&str>) -> Result<Box<dyn ArchiveReader>> {
+    match detect_format(path)? {
+        ArchiveFormat::Zip => Ok(Box::new(zip_reader::ZipArchiveReader::open(path, password)?)),
+        ArchiveFormat::SevenZ => {
+            Ok(Box::new(sevenz_reader::SevenZArchiveReader::open(path, password)?))
+        }
+        ArchiveFormat::Rar => Ok(Box::new(rar_reader::RarArchiveReader::open(path, password)?)),
+    }
+}
+
+pub fn is_cancelled(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        bail!("操作已取消");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("easyzip-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn detects_zip_magic() {
+        let dir = tmp("magic");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("fake.zip");
+        std::fs::write(&p, b"PK\x03\x04rest").unwrap();
+        assert_eq!(detect_format(&p).unwrap(), ArchiveFormat::Zip);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn detects_7z_magic() {
+        let dir = tmp("magic7");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("fake.7z");
+        std::fs::write(&p, b"7z\xBC\xAF\x27\x1Crest").unwrap();
+        assert_eq!(detect_format(&p).unwrap(), ArchiveFormat::SevenZ);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn collect_files_expands_directory() {
+        let root = tmp("collect");
+        let sub = root.join("pkg/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("pkg/a.txt"), b"aaa").unwrap();
+        std::fs::write(sub.join("b.txt"), b"bbbb").unwrap();
+
+        let files = collect_files(&[root.join("pkg")]).unwrap();
+        let file_count = files.iter().filter(|f| !f.is_dir).count();
+        let dir_count = files.iter().filter(|f| f.is_dir).count();
+        assert_eq!(file_count, 2);
+        assert_eq!(dir_count, 2, "应包含 pkg 与 pkg/sub 两个目录条目");
+        let total: u64 = files.iter().map(|f| f.size).sum();
+        assert_eq!(total, 7);
+        assert!(files.iter().any(|f| f.rel == Path::new("pkg/a.txt")));
+        assert!(files.iter().any(|f| f.rel == Path::new("pkg/sub/b.txt")));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn collect_files_keeps_empty_directory() {
+        let root = tmp("collect-empty");
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        let files = collect_files(&[root.join("empty")]).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].is_dir);
+        assert_eq!(files[0].size, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

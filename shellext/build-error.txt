@@ -1,0 +1,5 @@
+﻿cl=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe
+sdkver=10.0.26100.0
+RustZipShellExt.cpp
+  正在创建库 RustZipShellExt.lib 和对象 RustZipShellExt.exp
+DLL_OK size=147456

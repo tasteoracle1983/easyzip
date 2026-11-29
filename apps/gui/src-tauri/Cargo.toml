@@ -1,0 +1,40 @@
+[package]
+name = "easyzip-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+tauri.workspace = true
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-global-shortcut = "2"
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+core-archive = { path = "../../../crates/core-archive" }
+core-clipboard = { path = "../../../crates/core-clipboard" }
+base64.workspace = true
+
+# 顶层窗口 OLE 拖放目标：接收「拖到任务栏图标」的投递（WebView2 只在子 HWND 注册，任务栏投递落到顶层窗口）
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_DataExchange",
+    "Win32_UI_Shell",
+] }
+windows-core = "0.62"
+
+[features]
+# 打包/独立运行时启用：把 apps/gui/dist 内嵌进 exe，而不是连 devUrl
+custom-protocol = ["tauri/custom-protocol"]

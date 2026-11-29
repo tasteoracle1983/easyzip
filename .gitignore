@@ -1,0 +1,29 @@
+/target/
+**/target/
+node_modules/
+dist/
+.DS_Store
+*.log
+.idea/
+.vscode/
+!/.vscode/extensions.json
+.env
+.env.local
+rustup-init.exe
+
+# Tauri externalBin staged by scripts/package.ps1
+apps/gui/src-tauri/binaries/
+
+# --- build / debug artifacts (keep local, exclude from repo) ---
+*.obj
+*.exp
+*.lib
+*.log
+shellext/build/
+cdp9.cjs
+ctx-status.txt
+iconcache_refresh.txt
+regdump.txt
+regdel2.txt
+patch_regsrc.py
+exeicon_*.png
