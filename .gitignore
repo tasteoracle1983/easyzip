@@ -27,3 +27,5 @@ regdump.txt
 regdel2.txt
 patch_regsrc.py
 exeicon_*.png
+shellext/staging/
+shellext/sync.txt
