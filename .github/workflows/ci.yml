@@ -18,6 +18,20 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # easyzip-gui 的 build script（externalBin）与 generate_context!（嵌入 dist）
+      # 都要求产物预置，先构建前端与 CLI 再跑 lint/test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build frontend (dist)
+        run: npm install && npm run build
+        working-directory: apps/gui
+      - name: Stage CLI for externalBin
+        shell: pwsh
+        run: |
+          cargo build -p easyzip-cli
+          New-Item -ItemType Directory -Force apps/gui/src-tauri/binaries | Out-Null
+          Copy-Item target/debug/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-x86_64-pc-windows-msvc.exe"
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
