@@ -69,7 +69,11 @@ jobs:
         id: find
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse -Filter "EasyZip_*-x64-setup.exe" -Path "target/release/bundle" | Select-Object -First 1
+          # 注意：不能用 -Filter "EasyZip_*-x64-setup.exe"——FindFirstFile 对
+          # 中段 * + 连字符的模式会失灵（本机与 CI 均复现），改用 -like 过滤
+          $exe = Get-ChildItem -Recurse -File -Path "target/release/bundle" |
+            Where-Object { $_.Name -like "EasyZip_*-x64-setup.exe" } |
+            Select-Object -First 1
           if (-not $exe) { throw "NSIS installer not found" }
           Write-Output "path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
           Write-Host "Installer: $($exe.FullName)"
