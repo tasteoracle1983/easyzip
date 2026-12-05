@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Theme, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use core_archive::{
-    ArchiveFormat, CompressOptions, ModifyRequest, collect_files, create_writer_with_progress,
+    ArchiveFormat, CompressOptions, ModifyRequest, collect_files,
     modify_archive, open_reader,
 };
 
@@ -569,6 +569,39 @@ fn emit(app: &AppHandle, update: TaskUpdate) {
     let _ = app.emit("task://update", update);
 }
 
+/// 120ms 节流的任务进度上报（多阶段回调共用同一个节流时钟）。
+fn throttled_task_update(
+    app: &AppHandle,
+    last: &Mutex<Instant>,
+    id: &str,
+    title: &str,
+    kind: &str,
+    done: u64,
+    total: u64,
+) {
+    let mut g = match last.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if g.elapsed() < Duration::from_millis(120) {
+        return;
+    }
+    *g = Instant::now();
+    drop(g);
+    let _ = app.emit(
+        "task://update",
+        TaskUpdate {
+            id: id.to_string(),
+            title: title.to_string(),
+            kind: kind.to_string(),
+            status: "running".into(),
+            done,
+            total,
+            message: None,
+        },
+    );
+}
+
 /// 打开归档并返回条目清单（不落盘）。
 #[tauri::command]
 async fn open_archive(
@@ -608,6 +641,78 @@ async fn open_archive(
 #[tauri::command]
 fn recent_archives(app: AppHandle) -> Vec<String> {
     load_recent(&app).into_iter().filter(|p| Path::new(p).is_file()).collect()
+}
+
+/// 嵌套归档临时目录注册表：跟踪已解出的内层包，返回外层时清理。
+#[derive(Clone, Default)]
+pub struct NestedTemp(pub Arc<Mutex<Vec<PathBuf>>>);
+
+fn nested_root() -> Option<PathBuf> {
+    std::env::var("LOCALAPPDATA").ok().map(|base| PathBuf::from(base).join("EasyZip").join("nested"))
+}
+
+/// 打开归档内部的压缩包（嵌套浏览）：把内层条目解到临时目录后按普通归档打开。
+/// 内层包自身加密暂不支持（以无密码打开，解压时报错引导）。
+#[tauri::command]
+async fn open_nested_archive(
+    nested: State<'_, NestedTemp>,
+    archive: String,
+    entry: String,
+    password: Option<String>,
+) -> Result<ArchiveView, String> {
+    let outer_name = file_name(&archive);
+    let entry_display = entry.rsplit('/').next().unwrap_or(entry.as_str()).to_string();
+    let nested = Arc::clone(&nested.0);
+    tauri::async_runtime::spawn_blocking(move || -> Result<ArchiveView, String> {
+        let outer = PathBuf::from(&archive);
+        let mut reader = open_reader(&outer, password.as_deref()).map_err(|e| e.to_string())?;
+        let root = nested_root().ok_or_else(|| "无法定位临时目录".to_string())?;
+        let dir = root.join(format!("nested-{}", next_id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        reader.extract_one(Path::new(&entry), &dir).map_err(|e| e.to_string())?;
+        let inner = dir.join(&entry);
+        let inner_reader = open_reader(&inner, None).map_err(|e| e.to_string())?;        let entries = inner_reader
+            .entries()
+            .into_iter()
+            .map(|e| EntryView {
+                path: e.relative_path.to_string_lossy().replace('\\', "/"),
+                is_dir: e.is_dir,
+                size: e.size,
+                compressed_size: e.compressed_size,
+                mtime: e.mtime,
+            })
+            .collect::<Vec<_>>();
+        let total_size = entries.iter().map(|e| e.size).sum();
+        if let Ok(mut g) = nested.lock() {
+            g.retain(|p| p.exists());
+            g.push(dir);
+        }
+        Ok(ArchiveView {
+            path: inner.to_string_lossy().into_owned(),
+            name: format!("{outer_name} ▸ {entry_display}"),
+            entries,
+            total_size,
+            encrypted: false,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 返回外层归档时清理对应内层包的临时目录。
+#[tauri::command]
+fn cleanup_nested(nested: State<'_, NestedTemp>, path: String) {
+    let p = PathBuf::from(&path);
+    if let Ok(mut g) = nested.0.lock() {
+        g.retain(|dir| {
+            if p.starts_with(dir) {
+                let _ = std::fs::remove_dir_all(dir);
+                false
+            } else {
+                true
+            }
+        });
+    }
 }
 
 #[tauri::command]
@@ -790,20 +895,13 @@ async fn start_compress(
                 })
             };
 
-            let mut writer =
-                create_writer_with_progress(Path::new(&req.output), &options, Some(progress))?;
-
-            for file in &files {
-                if flag.load(Ordering::SeqCst) {
-                    anyhow::bail!("{}", core_i18n::tr("task.cancelled"));
-                }
-                if file.is_dir {
-                    writer.add_dir(&file.abs, &file.rel)?;
-                } else {
-                    writer.add_file(&file.abs, &file.rel)?;
-                }
-            }
-            writer.finish()?;
+            core_archive::create_archive_from_files(
+                Path::new(&req.output),
+                &options,
+                &files,
+                Some(progress),
+                &flag,
+            )?;
             Ok(())
         })();
 
@@ -866,59 +964,227 @@ pub struct ConvertResult {
 }
 
 /// 归档格式互转：临时目录展开 → 重收集 → 写入目标格式。
+/// 接入任务中心：转换进度（展开/写入两阶段）实时上报，可取消。
 #[tauri::command]
-async fn convert_archive(req: ConvertRequest) -> Result<ConvertResult, String> {
-    let fmt = req.format.to_ascii_lowercase();
+async fn convert_archive(
+    app: AppHandle,
+    tasks: State<'_, Tasks>,
+    req: ConvertRequest,
+) -> Result<ConvertResult, String> {
+    let id = format!("convert-{}", next_id());
+    let flag = tasks.register(&id);
+    let app_handle = app.clone();
+    let task_id = id.clone();
+    let src_name = file_name(&req.archive);
+
     tauri::async_runtime::spawn_blocking(move || -> Result<ConvertResult, String> {
-        let format = resolve_format(Some(&fmt), None);
-        if format.is_read_only() {
-            return Err(core_i18n::tr("cli.err.unsupported_format").replace("{f}", format.extension()));
+        let start = Instant::now();
+        let title = core_i18n::trf("task.convert", &[("name", src_name.as_str())]);
+        emit(
+            &app_handle,
+            TaskUpdate {
+                id: task_id.clone(),
+                title: title.clone(),
+                kind: "convert".into(),
+                status: "running".into(),
+                done: 0,
+                total: 0,
+                message: None,
+            },
+        );
+
+        let result = (|| -> Result<ConvertResult, String> {
+            let fmt = req.format.to_ascii_lowercase();
+            let format = resolve_format(Some(&fmt), None);
+            if format.is_read_only() {
+                return Err(
+                    core_i18n::tr("cli.err.unsupported_format").replace("{f}", format.extension())
+                );
+            }
+            let src = Path::new(&req.archive);
+            let stem = src
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "archive".into());
+            // zst 目标固定 tar-in-zstd 布局：a.zip → a.tar.zst
+            let dest_ext = if fmt == "zst" { "tar.zst" } else { &fmt };
+            let dest = unique_path(&src.with_file_name(format!("{stem}.{dest_ext}")));
+            let options = CompressOptions {
+                format,
+                level: req.level,
+                password: None, // 目标包不加密；密码只用于打开源包
+                volume_size: None,
+            };
+
+            // 进度节流：展开阶段与写入阶段共用同一套 120ms 节流
+            let last = Arc::new(Mutex::new(Instant::now()));
+            let prog = core_archive::ConvertProgress {
+                extract: Some(Arc::new({
+                    let app2 = app_handle.clone();
+                    let tid2 = task_id.clone();
+                    let title2 = title.clone();
+                    let last = Arc::clone(&last);
+                    move |done, total| {
+                        throttled_task_update(&app2, &last, &tid2, &title2, "convert", done, total);
+                    }
+                })),
+                write: Some(Arc::new({
+                    let app2 = app_handle.clone();
+                    let tid2 = task_id.clone();
+                    let title2 = title.clone();
+                    let last = Arc::clone(&last);
+                    move |done| {
+                        throttled_task_update(&app2, &last, &tid2, &title2, "convert", done, 0);
+                    }
+                })),
+                cancel: flag,
+            };
+            let size = core_archive::convert_archive(
+                src,
+                &dest,
+                &options,
+                req.password.as_deref(),
+                &[],
+                Some(&prog),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(ConvertResult { dest: dest.to_string_lossy().into_owned(), size })
+        })();
+
+        let elapsed = start.elapsed().as_secs_f64();
+        match &result {
+            Ok(_v) => emit(
+                &app_handle,
+                TaskUpdate {
+                    id: task_id.clone(),
+                    title: title.clone(),
+                    kind: "convert".into(),
+                    status: "done".into(),
+                    done: 1,
+                    total: 1,
+                    message: Some(core_i18n::trf(
+                        "task.elapsed",
+                        &[("t", &format!("{elapsed:.1}"))],
+                    )),
+                },
+            ),
+            Err(e) => emit(
+                &app_handle,
+                TaskUpdate {
+                    id: task_id.clone(),
+                    title: title.clone(),
+                    kind: "convert".into(),
+                    status: "failed".into(),
+                    done: 0,
+                    total: 1,
+                    message: Some(e.clone()),
+                },
+            ),
         }
-        let src = Path::new(&req.archive);
-        let stem = src
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "archive".into());
-        // zst 目标固定 tar-in-zstd 布局：a.zip → a.tar.zst
-        let dest_ext = if fmt == "zst" { "tar.zst" } else { &fmt };
-        let dest = unique_path(&src.with_file_name(format!("{stem}.{dest_ext}")));
-        let options = CompressOptions {
-            format,
-            level: req.level,
-            password: None, // 目标包不加密；密码只用于打开源包
-            volume_size: None,
-        };
-        let size = core_archive::convert_archive(
-            src,
-            &dest,
-            &options,
-            req.password.as_deref(),
-            &[],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(ConvertResult { dest: dest.to_string_lossy().into_owned(), size })
+        app_handle.state::<Tasks>().finish(&task_id);
+        result
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 /// 计算文件 SHA-256（64KB 分块流式读取，兼容大文件）。
+/// 进度接入任务中心；哈希值仍同步返回给调用方。
 #[tauri::command]
-async fn archive_sha256(path: String) -> Result<String, String> {
+async fn archive_sha256(
+    app: AppHandle,
+    tasks: State<'_, Tasks>,
+    path: String,
+) -> Result<String, String> {
     use sha2::{Digest, Sha256};
+    let id = format!("hash-{}", next_id());
+    let _flag = tasks.register(&id);
+    let app_handle = app.clone();
+    let task_id = id.clone();
+    let name = file_name(&path);
+
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let n = std::io::Read::read(&mut f, &mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
+        let start = Instant::now();
+        let title = core_i18n::trf("task.hash", &[("name", name.as_str())]);
+        let total = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        emit(
+            &app_handle,
+            TaskUpdate {
+                id: task_id.clone(),
+                title: title.clone(),
+                kind: "hash".into(),
+                status: "running".into(),
+                done: 0,
+                total,
+                message: None,
+            },
+        );
+
+        let result = (|| -> Result<String, String> {
+            let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut done: u64 = 0;
+            let mut last = Instant::now();
+            loop {
+                let n = std::io::Read::read(&mut f, &mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                done += n as u64;
+                if last.elapsed() >= Duration::from_millis(120) {
+                    last = Instant::now();
+                    let _ = app_handle.emit(
+                        "task://update",
+                        TaskUpdate {
+                            id: task_id.clone(),
+                            title: title.clone(),
+                            kind: "hash".into(),
+                            status: "running".into(),
+                            done,
+                            total,
+                            message: None,
+                        },
+                    );
+                }
             }
-            hasher.update(&buf[..n]);
+            let digest = hasher.finalize();
+            Ok(digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        })();
+
+        let elapsed = start.elapsed().as_secs_f64();
+        match &result {
+            Ok(_) => emit(
+                &app_handle,
+                TaskUpdate {
+                    id: task_id.clone(),
+                    title,
+                    kind: "hash".into(),
+                    status: "done".into(),
+                    done: total,
+                    total,
+                    message: Some(core_i18n::trf(
+                        "task.elapsed",
+                        &[("t", &format!("{elapsed:.1}"))],
+                    )),
+                },
+            ),
+            Err(e) => emit(
+                &app_handle,
+                TaskUpdate {
+                    id: task_id.clone(),
+                    title,
+                    kind: "hash".into(),
+                    status: "failed".into(),
+                    done: 0,
+                    total: 1,
+                    message: Some(e.clone()),
+                },
+            ),
         }
-        let digest = hasher.finalize();
-        Ok(digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        app_handle.state::<Tasks>().finish(&task_id);
+        result
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1869,18 +2135,7 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
                     },
                 );
             });
-            let mut writer = create_writer_with_progress(&output, &options, Some(progress))?;
-            for f in &files {
-                if flag.load(Ordering::SeqCst) {
-                    anyhow::bail!(core_i18n::tr("task.cancelled"));
-                }
-                if f.is_dir {
-                    writer.add_dir(&f.abs, &f.rel)?;
-                } else {
-                    writer.add_file(&f.abs, &f.rel)?;
-                }
-            }
-            writer.finish()?;
+            core_archive::create_archive_from_files(&output, &options, &files, Some(progress), &flag)?;
             Ok(())
         })();
 
@@ -2180,6 +2435,7 @@ pub fn run() {
                 .build(),
         )
         .manage(Tasks::default())
+        .manage(NestedTemp::default())
         // 常驻后台：关闭窗口隐藏到系统托盘（程序继续运行，全局热键随时可用；
         // 从托盘左键或右键菜单可重新打开）。主页拖放仍透传给前端；
         // 无感压缩/解压由全局热键 Ctrl+Alt+Z（读剪贴板）承担
@@ -2257,6 +2513,10 @@ pub fn run() {
             let loaded = load_settings_from_disk(app.handle());
             apply_lang_setting(&loaded.lang);
             *settings_lock().write().unwrap_or_else(|p| p.into_inner()) = loaded;
+            // 清掉上次会话遗留的嵌套浏览临时目录
+            if let Some(root) = nested_root() {
+                let _ = std::fs::remove_dir_all(root);
+            }
             // 按设置注册全局热键（Ctrl+Alt+Z）
             apply_hotkey_registration(app.handle(), current_settings().hotkey_enabled);
             // 顶层窗口注册 OLE drop target：接收「拖到任务栏图标」的投递
@@ -2268,6 +2528,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_archive,
+            open_nested_archive,
+            cleanup_nested,
             recent_archives,
             list_dir,
             start_extract,

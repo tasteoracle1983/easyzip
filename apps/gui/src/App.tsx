@@ -49,6 +49,8 @@ function isArchivePath(p: string) {
 export default function App() {
   const [view, setView] = useState<View>("home");
   const [archive, setArchive] = useState<ArchiveView | null>(null);
+  /// 嵌套浏览栈：进入内层压缩包时压入外层视图，返回时弹出
+  const [nestedStack, setNestedStack] = useState<ArchiveView[]>([]);
   // 当前归档打开时所用的密码（null = 无密码）。复制/解压复用它，不再每次弹框。
   const [archivePassword, setArchivePassword] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -177,6 +179,7 @@ export default function App() {
         setArchive(a);
         // 记住本次打开用的密码；无密码包直接 null，后续复制/解压不再弹框。
         setArchivePassword(pw?.trim() ? pw.trim() : null);
+        setNestedStack([]);
         setView("browse");
         void refreshRecent();
       };
@@ -456,6 +459,28 @@ export default function App() {
     }
   }
 
+  /// 双击归档内的压缩包条目：进入嵌套浏览（临时解包后按普通归档打开）
+  async function openNested(entry: string) {
+    if (!archive) return;
+    try {
+      const inner = await api.openNestedArchive(archive.path, entry, archivePassword);
+      setNestedStack((s) => [...s, archive]);
+      setArchive(inner);
+    } catch (e) {
+      notify(t("err.openFailed") + friendlyError(e), "err");
+    }
+  }
+
+  /// 从嵌套浏览返回外层：弹栈并清理内层包临时目录
+  function exitNested(): boolean {
+    if (nestedStack.length === 0 || !archive) return false;
+    const prev = nestedStack[nestedStack.length - 1];
+    setNestedStack((s) => s.slice(0, -1));
+    setArchive(prev);
+    void api.cleanupNested(archive.path).catch(() => undefined);
+    return true;
+  }
+
   async function copyEntries(entries: string[]) {
     if (!archive || entries.length === 0) return;
     try {
@@ -580,16 +605,21 @@ export default function App() {
             <Browse
               archive={archive}
               password={archivePassword}
+              nested={nestedStack.length > 0}
               onExtract={(entries) => handleExtract(entries)}
               onCopy={(entries) => void copyEntries(entries)}
               onAddFiles={(paths, prefix) => void addFilesToArchive(paths, prefix)}
               onDeleteFiles={(entries) => void deleteFilesFromArchive(entries)}
-              onOpenEntry={(entry) => void openEntryInSystem(entry)}
+              onOpenEntry={(entry) =>
+                void (isArchivePath(entry) ? openNested(entry) : openEntryInSystem(entry))
+              }
               onPreview={(entry) => void previewEntry(entry)}
               previewOpen={quickLook !== null}
               onClose={() => {
-                setArchive(null);
-                setView("home");
+                if (!exitNested()) {
+                  setArchive(null);
+                  setView("home");
+                }
               }}
             />
           ) : (

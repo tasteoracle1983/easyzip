@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use core_archive::{
-    ArchiveFormat, ByteProgress, CompressOptions, collect_files_excluding, create_writer_with_progress,
+    ArchiveFormat, ByteProgress, CompressOptions, collect_files_excluding,
     open_reader,
 };
 use core_clipboard::{ClipStaging, DEFAULT_MAX_AGE, DEFAULT_MAX_BYTES};
@@ -359,16 +359,13 @@ fn cmd_compress(
     let start = Instant::now();
     let throttle = Arc::new(Throttle::new());
     let progress = make_byte_progress(Arc::clone(&throttle), total, start);
-    let mut writer = create_writer_with_progress(&dest, &options, Some(progress))?;
-
-    for file in &files {
-        if file.is_dir {
-            writer.add_dir(&file.abs, &file.rel)?;
-        } else {
-            writer.add_file(&file.abs, &file.rel)?;
-        }
-    }
-    writer.finish()?;
+    core_archive::create_archive_from_files(
+        &dest,
+        &options,
+        &files,
+        Some(progress),
+        &std::sync::atomic::AtomicBool::new(false),
+    )?;
     render_progress(total, total, start, true);
 
     if volume_size.is_some() {
@@ -443,15 +440,13 @@ fn cmd_compress_here(
     let start = Instant::now();
     let throttle = Arc::new(Throttle::new());
     let progress = make_byte_progress(Arc::clone(&throttle), total, start);
-    let mut writer = create_writer_with_progress(&dest, &options, Some(progress))?;
-    for file in &files {
-        if file.is_dir {
-            writer.add_dir(&file.abs, &file.rel)?;
-        } else {
-            writer.add_file(&file.abs, &file.rel)?;
-        }
-    }
-    writer.finish()?;
+    core_archive::create_archive_from_files(
+        &dest,
+        &options,
+        &files,
+        Some(progress),
+        &std::sync::atomic::AtomicBool::new(false),
+    )?;
     render_progress(total, total, start, true);
     println!(
         "{}",
@@ -761,6 +756,7 @@ fn cmd_convert(
         &CompressOptions { format: fmt, level: 6, password: None, volume_size: None },
         password.as_deref(),
         excludes,
+        None,
     )?;
 
     println!(

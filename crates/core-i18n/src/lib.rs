@@ -233,6 +233,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         (Lang::EnUs, "task.windows_only") => "Windows only",
         (Lang::ZhCn, "task.place_failed") => "解压落位失败：{err}",
         (Lang::EnUs, "task.place_failed") => "Failed to place extracted files: {err}",
+        (Lang::ZhCn, "task.convert") => "转换 {name}",
+        (Lang::EnUs, "task.convert") => "Converting {name}",
+        (Lang::ZhCn, "task.hash") => "校验 {name}",
+        (Lang::EnUs, "task.hash") => "Hashing {name}",
         (Lang::ZhCn, "task.elapsed") => "用时 {t}s",
         (Lang::EnUs, "task.elapsed") => "took {t}s",
 

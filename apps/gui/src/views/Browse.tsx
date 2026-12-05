@@ -129,6 +129,7 @@ export default function Browse({
   onOpenEntry,
   onPreview,
   previewOpen,
+  nested,
   onClose,
 }: {
   archive: ArchiveView;
@@ -141,6 +142,8 @@ export default function Browse({
   onOpenEntry: (entry: string) => void;
   onPreview: (entry: string) => void;
   previewOpen: boolean;
+  /** 当前在浏览嵌套的内层包：修改类操作全部禁用 */
+  nested?: boolean;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -159,8 +162,8 @@ export default function Browse({
   const [hashBusy, setHashBusy] = useState(false);
   const [hashValue, setHashValue] = useState<string | null>(null);
   const [hashErr, setHashErr] = useState("");
-  // RAR 为只读格式（版权限制）：隐藏添加/删除入口
-  const readOnly = /\.rar$/i.test(archive.name);
+  // RAR 为只读格式（版权限制）；嵌套内层包是临时文件，修改无意义 → 只读
+  const readOnly = Boolean(nested) || /\.rar$/i.test(archive.name);
   const [draggingOver, setDraggingOver] = useState(false);
 
   // 新增文件确认对话框（拖放 / 右键添加共用）

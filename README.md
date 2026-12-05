@@ -32,6 +32,8 @@ EasyZip is built with Rust + Tauri 2: about 3.9 MB installer, native performance
 ## Features
 
 - **Formats**: full ZIP / 7Z read &amp; write (LZMA2, AES-256 encryption, solid); RAR4/RAR5 read-only (official UnRAR library, encrypted and multi-volume supported); tar family extraction (tar / tar.gz / tgz / tar.bz2 / tar.xz / tar.zst…); Zstandard (`.zst`) both raw-frame and tar-in-zstd
+- **Parallel compression**: large ZIP tasks are compressed on all CPU cores (per-file parallel workers); Zstandard is built with `zstdmt` multithreading
+- **Nested archive browsing**: double-click a compressed file inside an archive to browse it in place (temp-extracted), close returns to the outer archive
 - **Split archives**: 7Z volumes (`.7z.001/.002…`), fully interoperable with 7-Zip; volumes are joined automatically on extraction and a missing volume is reported by name
 - **Explorer integration**: Win11 top-level context menu (MSIX sparse package) + classic verbs, no admin rights required
 - **Smart quick actions**: select files in Explorer → `Ctrl+C` → press `Ctrl+Alt+Z` to compress in place; an archive is extracted in place. No window needed — resident mode lives in the system tray. The hotkey is customizable in Settings

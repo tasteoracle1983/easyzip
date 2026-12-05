@@ -73,6 +73,13 @@ export type ExtractRequest = {
 export const api = {
   openArchive: (path: string, password?: string | null) =>
     invoke<ArchiveView>("open_archive", { path, password: password ?? null }),
+  openNestedArchive: (archivePath: string, entry: string, password?: string | null) =>
+    invoke<ArchiveView>("open_nested_archive", {
+      archive: archivePath,
+      entry,
+      password: password ?? null,
+    }),
+  cleanupNested: (path: string) => invoke<void>("cleanup_nested", { path }),
   recent: () => invoke<string[]>("recent_archives"),
   startExtract: (req: ExtractRequest) => invoke<string>("start_extract", { req }),
   startCompress: (req: CompressRequest) => invoke<string>("start_compress", { req }),

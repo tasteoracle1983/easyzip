@@ -40,7 +40,11 @@ impl ZstdArchiveWriter {
         // CLI/GUI 的 level 是 0-9（ZIP 语义），映射到 zstd 的 1-19（3 为默认）
         let level: i32 = if options.level <= 0 { 3 } else { (options.level * 2).clamp(1, 19) as i32 };
         let file = File::create(path).with_context(|| format!("无法创建：{}", path.display()))?;
-        let encoder = zstd::stream::Encoder::new(file, level)?;
+        let mut encoder = zstd::stream::Encoder::new(file, level)?;
+        // 多线程压缩（zstdmt）：失败不影响正确性，静默回退单线程。
+        let threads = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4).min(8);
+        let _ = encoder.multithread(threads);
+        let encoder: ZEncoder = encoder;
         Ok(Self { progress, layout: Layout::Undecided, encoder: Some(encoder) })
     }
 

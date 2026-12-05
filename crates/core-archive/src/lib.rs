@@ -17,6 +17,7 @@ mod sevenz_writer;
 mod split;
 mod tar_reader;
 mod zip_reader;
+mod zip_parallel;
 mod zip_writer;
 mod zstd_reader;
 mod zstd_writer;
@@ -274,6 +275,33 @@ pub fn detect_format(path: &Path) -> Result<ArchiveFormat> {
     }
 }
 
+/// 顶层压缩入口：collect 完成后调用。
+///
+/// ZIP 且满足并行条件（无密码、有级别、≥4 文件、≥4MB）时走多线程路径，
+/// 否则走流式写入器。两条路径的进度语义一致：按「已读源字节」累计上报。
+pub fn create_archive_from_files(
+    dest: &Path,
+    options: &CompressOptions,
+    files: &[PendingFile],
+    progress: Option<ByteProgress>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    if zip_parallel::should_parallel(options, files) {
+        return zip_parallel::write_zip_parallel(dest, options, files, progress, cancel);
+    }
+    let mut writer = create_writer_with_progress(dest, options, progress)?;
+    for f in files {
+        is_cancelled(cancel)?;
+        if f.is_dir {
+            writer.add_dir(&f.abs, &f.rel)?;
+        } else {
+            writer.add_file(&f.abs, &f.rel)?;
+        }
+    }
+    writer.finish()?;
+    Ok(())
+}
+
 pub fn create_writer(path: &Path, options: &CompressOptions) -> Result<Box<dyn ArchiveWriter>> {
     create_writer_with_progress(path, options, None)
 }
@@ -340,6 +368,23 @@ pub fn open_reader(path: &Path, password: Option<&str>) -> Result<Box<dyn Archiv
     }
 }
 
+/// 归档格式转换的进度回调集合。
+pub struct ConvertProgress {
+    /// 展开源归档阶段：（已完成字节，总字节）。
+    /// Arc 包裹以便 Clone 转交 `extract_all` 的 `ProgressFn`。
+    pub extract: Option<std::sync::Arc<dyn Fn(u64, u64) + Send + Sync>>,
+    /// 写入目标归档阶段：按「已读源字节」累计。
+    pub write: Option<ByteProgress>,
+    /// 取消旗标。
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Default for ConvertProgress {
+    fn default() -> Self {
+        Self { extract: None, write: None, cancel: Arc::new(AtomicBool::new(false)) }
+    }
+}
+
 /// 归档格式转换：源归档 → 临时目录展开 → 重新收集 → 目标格式写入。
 ///
 /// 磁盘换简单：避免为每个格式实现「条目流复制」接口；临时目录在返回前清理。
@@ -350,6 +395,7 @@ pub fn convert_archive(
     options: &CompressOptions,
     password: Option<&str>,
     excludes: &[String],
+    progress: Option<&ConvertProgress>,
 ) -> Result<u64> {
     if options.format.is_read_only() {
         bail!("目标格式 {} 为只读，不支持创建", options.format.extension());
@@ -368,7 +414,11 @@ pub fn convert_archive(
     let result = (|| -> Result<u64> {
         let entries = reader.entries();
         let total: u64 = entries.iter().map(|e| e.size).sum();
-        reader.extract_all(&staging, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {}))?;
+        let cancel = progress.map(|p| Arc::clone(&p.cancel)).unwrap_or_default();
+        let extract_progress: ProgressFn = match progress.and_then(|p| p.extract.clone()) {
+            Some(cb) => Box::new(move |done, t| cb(done, t)),
+            None => Box::new(|_, _| {}),
+        };        reader.extract_all(&staging, Arc::clone(&cancel), extract_progress)?;
 
         // 以 staging 的子项为收集根，避免把临时目录名写进归档条目
         let mut roots = Vec::new();
@@ -376,15 +426,7 @@ pub fn convert_archive(
             roots.push(e?.path());
         }
         let files = collect_files_excluding(&roots, excludes)?;
-        let mut writer = create_writer(dest, options)?;
-        for f in &files {
-            if f.is_dir {
-                writer.add_dir(&f.abs, &f.rel)?;
-            } else {
-                writer.add_file(&f.abs, &f.rel)?;
-            }
-        }
-        writer.finish()?;
+        create_archive_from_files(dest, options, &files, progress.and_then(|p| p.write.clone()), &cancel)?;
         Ok(total)
     })();
     let _ = std::fs::remove_dir_all(&staging);
