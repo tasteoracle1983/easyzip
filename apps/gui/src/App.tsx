@@ -42,7 +42,8 @@ const NAV: { key: View; icon: string }[] = [
 ];
 
 function isArchivePath(p: string) {
-  return /\.(zip|7z|rar)$/i.test(p);
+  return /\.(zip|7z|rar|tar|tgz|tbz2|tbz|txz|tzst|tar\.gz|tar\.bz2|tar\.xz|tar\.zst)$/i.test(p)
+    || /\.7z\.\d{3}$/i.test(p); // 7z 分卷
 }
 
 export default function App() {
@@ -67,6 +68,8 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [level, setLevel] = useState(6);
   const [format, setFormat] = useState<ArchiveFormat>("zip");
+  /// 分卷大小（MB/GB 数值），0 = 不分卷；仅 7Z 生效
+  const [volume, setVolume] = useState(0);
   const [dragging, setDragging] = useState(false);
 
   // 常驻设置：拉取 + 监听变更（设置页切换后同步）
@@ -297,7 +300,12 @@ export default function App() {
   async function pickArchive() {
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: t("file.filterArchives"), extensions: ["zip", "7z", "rar"] }],
+      filters: [
+        {
+          name: t("file.filterArchives"),
+          extensions: ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "001"],
+        },
+      ],
     });
     if (typeof picked === "string") void openArchive(picked);
   }
@@ -343,6 +351,7 @@ export default function App() {
         password: password.trim() ? password : null,
         level,
         format,
+        volumeSize: format === "7z" && volume > 0 ? volume * 1024 * 1024 : null,
       });
       setCompressTargets(null);
       setPassword("");
@@ -664,6 +673,22 @@ export default function App() {
             className="w-full accent-[var(--brand)]"
           />
         </Field>
+
+        {format === "7z" && (
+          <Field label={t("compress.volume")}>
+            <select
+              className={inputCls}
+              value={volume}
+              onChange={(e) => setVolume(Number(e.target.value))}
+            >
+              <option value={0}>{t("compress.volume.none")}</option>
+              <option value={10}>{t("compress.volume.mb", { n: 10 })}</option>
+              <option value={100}>{t("compress.volume.mb", { n: 100 })}</option>
+              <option value={1024}>{t("compress.volume.gb", { n: 1 })}</option>
+              <option value={4096}>{t("compress.volume.gb", { n: 4 })}</option>
+            </select>
+          </Field>
+        )}
 
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setCompressTargets(null)}>

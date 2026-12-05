@@ -24,6 +24,7 @@ fn write_file(path: &Path, bytes: &[u8]) {
 fn compress(src: &[PathBuf], dest: &Path, password: Option<&str>) {
     let files = collect_files(src).unwrap();
     let opts = CompressOptions {
+        volume_size: None,
         format: ArchiveFormat::Zip,
         level: 6,
         password: password.map(|p| p.to_string()),

@@ -62,6 +62,9 @@ enum CliSub {
         level: i64,
         #[arg(long)]
         output: Option<String>,
+        /// 分卷大小（仅 7z）：如 100m、1g、500k 或字节数
+        #[arg(long)]
+        volume: Option<String>,
     },
     /// 压缩指定目录为 <目录名>.zip（空白处右键）
     CompressHere {
@@ -267,14 +270,23 @@ fn cmd_compress(
     password: Option<String>,
     level: i64,
     output: Option<String>,
+    volume: Option<String>,
 ) -> Result<()> {
     menu_log(&format!(
-        "compress start paths={} format={:?} output={:?}",
+        "compress start paths={} format={:?} output={:?} volume={:?}",
         paths.len(),
         format,
-        output
+        output,
+        volume
     ));
     let fmt = resolve_format(format, output.as_deref())?;
+    let volume_size = match &volume {
+        Some(s) => Some(core_archive::parse_volume_size(s)?),
+        None => None,
+    };
+    if volume_size.is_some() && fmt != ArchiveFormat::SevenZ {
+        anyhow::bail!("分卷压缩仅支持 7z 格式（当前 {}）", fmt.extension());
+    }
     let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let files = collect_files(&inputs)?;
     if files.is_empty() {
@@ -295,7 +307,7 @@ fn cmd_compress(
     });
     menu_log(&format!("  dest={}", dest.display()));
 
-    let options = CompressOptions { format: fmt, level, password };
+    let options = CompressOptions { format: fmt, level, password, volume_size };
     let start = Instant::now();
     let throttle = Arc::new(Throttle::new());
     let progress = make_byte_progress(Arc::clone(&throttle), total, start);
@@ -311,7 +323,27 @@ fn cmd_compress(
     writer.finish()?;
     render_progress(total, total, start, true);
 
-    println!("已创建：{}（{} 个条目）", dest.display(), files.len());
+    if volume_size.is_some() {
+        // 分卷模式：统计 <dest名>.NNN 卷数
+        let prefix = format!("{}.", dest.file_name().unwrap_or_default().to_string_lossy());
+        // 相对路径（如 "voltest.7z"）的 parent() 是空串，read_dir("") 会失败 → 必须回退 "."
+        let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf());
+        let count = std::fs::read_dir(dir.unwrap_or_else(|| PathBuf::from(".")))
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter(|e| {
+                        let n = e.file_name().to_string_lossy().to_string();
+                        n.len() > prefix.len()
+                            && n.starts_with(&prefix)
+                            && n[prefix.len()..].bytes().all(|c| c.is_ascii_digit())
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        println!("已创建：{} 共 {count} 卷（每卷 {}）", dest.display(), volume.unwrap());
+    } else {
+        println!("已创建：{}（{} 个条目）", dest.display(), files.len());
+    }
     menu_log(&format!("  OK entries={} dest={}", files.len(), dest.display()));
     // 右键菜单无窗口，主动打开资源管理器并选中产物，让用户看到结果
     reveal_in_explorer(&dest);
@@ -337,7 +369,7 @@ fn cmd_compress_here(path: &str, format: Option<&str>, password: Option<String>)
         anyhow::bail!("目录中没有可压缩的内容：{}", dir.display());
     }
     let total: u64 = files.iter().map(|f| f.size).sum();
-    let options = CompressOptions { format: fmt, level: 6, password };
+    let options = CompressOptions { format: fmt, level: 6, password, volume_size: None };
     let start = Instant::now();
     let throttle = Arc::new(Throttle::new());
     let progress = make_byte_progress(Arc::clone(&throttle), total, start);
@@ -514,9 +546,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Cli { sub } => match sub {
-            CliSub::Compress { paths, format, password, level, output } => {
+            CliSub::Compress { paths, format, password, level, output, volume } => {
                 let fmt = format.clone().unwrap_or_else(|| "zip".to_string());
-                match cmd_compress(paths, format.as_deref(), password, level, output) {
+                match cmd_compress(paths, format.as_deref(), password, level, output, volume) {
                     Ok(()) => Ok(()),
                     Err(e) => {
                         let msg = format!("压缩为 {} 失败：{}", fmt, e);

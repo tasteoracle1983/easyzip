@@ -23,7 +23,9 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $gui  = Join-Path $root "apps\gui"
 $srcTauri = Join-Path $gui "src-tauri"
-$relDir = Join-Path $root "target\release"
+# resolve the effective target dir (respects .cargo/config.toml target-dir)
+$targetDir = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+$relDir = Join-Path $targetDir "release"
 
 # 0. target triple (externalBin requires the -<triple> suffix)
 $hostTriple = (rustc -vV | Select-String "^host:").ToString() -replace "^host:\s*", ""

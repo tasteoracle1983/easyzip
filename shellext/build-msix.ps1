@@ -34,11 +34,19 @@ try {
     Copy-Item $_.FullName (Join-Path $staging "Assets\$($_.Name)") -Force
   }
 
-  $cliExe = Join-Path $project "target\release\easyzip.exe"
-  $guiExe = Join-Path $project "target\release\easyzip-gui.exe"
-  if (-not (Test-Path $cliExe) -or -not (Test-Path $guiExe)) {
+  # 路径优先级：本机已安装目录（最稳定，不怕 target-dir 迁移）> D 盘构建缓存 > 项目内 target
+  $installed = Join-Path $env:LOCALAPPDATA "EasyZip"
+  $candidates = @(
+    @{ cli = (Join-Path $installed "easyzip.exe");     gui = (Join-Path $installed "easyzip-gui.exe") },
+    @{ cli = "D:\rustzip-target\release\easyzip.exe";  gui = "D:\rustzip-target\release\easyzip-gui.exe" },
+    @{ cli = (Join-Path $project "target\release\easyzip.exe"); gui = (Join-Path $project "target\release\easyzip-gui.exe") }
+  )
+  $found = $candidates | Where-Object { (Test-Path $_.cli) -and (Test-Path $_.gui) } | Select-Object -First 1
+  if (-not $found) {
     throw "缺少 release exe，请先构建：cargo build --release -p easyzip-cli -p easyzip-gui --features custom-protocol"
   }
+  $cliExe = $found.cli
+  $guiExe = $found.gui
   # 路径配置：DLL 运行时读取，UTF-8 无 BOM 一行
   [System.IO.File]::WriteAllText((Join-Path $staging "easyzip-cli.txt"), $cliExe, (New-Object System.Text.UTF8Encoding($false)))
   [System.IO.File]::WriteAllText((Join-Path $staging "easyzip-gui.txt"), $guiExe, (New-Object System.Text.UTF8Encoding($false)))

@@ -29,6 +29,11 @@ anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 zip = { version = "9.9", default-features = false, features = ["aes-crypto", "bzip2", "deflate", "deflate64", "lzma", "ppmd", "time", "zstd"] }
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.5"
+xz2 = "0.1"
+zstd = "0.13"
 sevenz-rust2 = "0.27"
 unrar = "0.5"
 walkdir = "2"
@@ -38,7 +43,15 @@ clap = { version = "4", features = ["derive"] }
 encoding_rs = "0.8"
 winreg = "0.56"
 windows = "0.62"
-tauri = { version = "2.12", features = [] }
+tauri = { version = "2.12", features = ["tray-icon"] }
 tauri-build = { version = "2", features = [] }
 serde_json = "1"
 base64 = "0.22"
+
+# 发布体积优化：体积优先（opt-level=s）+ LTO 全量优化 + 去符号 + 单代码单元
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

@@ -53,6 +53,8 @@ export type CompressRequest = {
   password?: string | null;
   level?: number;
   format?: ArchiveFormat;
+  /** 分卷大小（字节，仅 7z）；省略 = 不分卷 */
+  volumeSize?: number | null;
 };
 
 export type ExtractRequest = {

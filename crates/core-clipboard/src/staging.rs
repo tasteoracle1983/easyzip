@@ -201,7 +201,12 @@ mod tests {
 
         let archive = dir.join("t.zip");
         let files = collect_files(&[src]).unwrap();
-        let opts = CompressOptions { format: ArchiveFormat::Zip, level: 6, password: None };
+        let opts = CompressOptions {
+            format: ArchiveFormat::Zip,
+            level: 6,
+            password: None,
+            volume_size: None,
+        };
         let mut writer = create_writer(&archive, &opts).unwrap();
         for f in &files {
             if f.is_dir {

@@ -1,9 +1,10 @@
-//! 归档格式抽象层：统一 ZIP / 7Z / RAR(只读) 的读写接口。
+//! 归档格式抽象层：统一 ZIP / 7Z / RAR(只读) / tar 系(只读) 的读写接口。
 //!
 //! - ZIP：读写、AES-256、GBK 文件名兜底、ZIP64。
-//! - 7Z：读写、AES-256（含加密头）、LZMA2、solid block 流式解压。
+//! - 7Z：读写、AES-256（含加密头）、LZMA2、solid block 流式解压、分卷（.7z.001 切块，兼容 7-Zip）。
 //! - RAR：只读（官方 UnRAR 库），RAR4/RAR5、加密、多卷；
 //!   版权限制不支持创建/修改。
+//! - tar 系：只读 tar / tar.gz / tgz / tar.bz2 / tar.xz / tar.zst。
 //!
 //! 所有解压入口强制经过 core-security 的路径校验。
 
@@ -13,8 +14,12 @@ mod modify;
 mod rar_reader;
 mod sevenz_reader;
 mod sevenz_writer;
+mod split;
+mod tar_reader;
 mod zip_reader;
 mod zip_writer;
+
+pub use split::{join_volumes, parse_volume_size, split_file, split_first_volume};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +37,8 @@ pub enum ArchiveFormat {
     SevenZ,
     /// 只读：官方 UnRAR 库解压端。
     Rar,
+    /// 只读：tar / tar.gz / tar.bz2 / tar.xz / tar.zst。
+    Tar,
 }
 
 impl ArchiveFormat {
@@ -40,7 +47,13 @@ impl ArchiveFormat {
             Self::Zip => "zip",
             Self::SevenZ => "7z",
             Self::Rar => "rar",
+            Self::Tar => "tar",
         }
+    }
+
+    /// 只读格式（版权或语义限制，不支持创建/修改）。
+    pub fn is_read_only(self) -> bool {
+        matches!(self, Self::Rar | Self::Tar)
     }
 }
 
@@ -78,11 +91,13 @@ pub struct CompressOptions {
     pub format: ArchiveFormat,
     pub level: i64,
     pub password: Option<String>,
+    /// 分卷大小（字节）。仅 7Z 支持；None = 不分卷。
+    pub volume_size: Option<u64>,
 }
 
 impl Default for CompressOptions {
     fn default() -> Self {
-        Self { format: ArchiveFormat::Zip, level: 6, password: None }
+        Self { format: ArchiveFormat::Zip, level: 6, password: None, volume_size: None }
     }
 }
 
@@ -178,7 +193,7 @@ pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
 pub fn detect_format(path: &Path) -> Result<ArchiveFormat> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
-    let mut magic = [0u8; 8];
+    let mut magic = [0u8; 300];
     let n = file.read(&mut magic)?;
     if n >= 4 && &magic[..4] == b"PK\x03\x04" {
         return Ok(ArchiveFormat::Zip);
@@ -188,6 +203,20 @@ pub fn detect_format(path: &Path) -> Result<ArchiveFormat> {
     }
     if n >= 7 && &magic[..7] == b"Rar!\x1A\x07" {
         return Ok(ArchiveFormat::Rar);
+    }
+    // tar 系：显式 ustar 魔数，或 tar 家族扩展名（压缩层由 tar_reader::sniff_flavor 细分）。
+    // 注意：裸 .gz/.xz 等单文件压缩不算归档，不能只凭压缩魔数判定。
+    let name_lower = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_tar_ext = ["tar", "tgz", "tbz2", "tbz", "txz", "tzst"]
+        .iter()
+        .any(|e| name_lower.ends_with(&format!(".{e}")))
+        || ["tar.gz", "tar.bz2", "tar.xz", "tar.zst"].iter().any(|e| name_lower.ends_with(e));
+    if (n >= 262 && &magic[257..262] == b"ustar") || is_tar_ext {
+        return Ok(ArchiveFormat::Tar);
     }
     match path.extension().and_then(|s| s.to_str()) {
         Some(ext) if ext.eq_ignore_ascii_case("zip") => Ok(ArchiveFormat::Zip),
@@ -202,29 +231,60 @@ pub fn create_writer(path: &Path, options: &CompressOptions) -> Result<Box<dyn A
 }
 
 /// 创建写入器，并可选地按「已读源字节」上报进度。
+///
+/// `volume_size` 分卷仅支持 7Z：整包写入同目录临时文件，
+/// finish 时切为 `<名>.7z.001...` 分卷并清理临时文件。
 pub fn create_writer_with_progress(
     path: &Path,
     options: &CompressOptions,
     progress: Option<ByteProgress>,
 ) -> Result<Box<dyn ArchiveWriter>> {
-    match options.format {
+    if options.volume_size.is_some() && options.format != ArchiveFormat::SevenZ {
+        bail!("分卷压缩仅支持 7Z 格式");
+    }
+    // 分卷路径：整包写入同目录临时文件，finish 时切为分卷并清理临时文件
+    if let Some(size) = options.volume_size {
+        let temp = path.with_extension(format!(
+            "7z.ezsplit-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        return Ok(Box::new(split::SplitArchiveWriter::new(
+            Box::new(sevenz_writer::SevenZArchiveWriter::create(&temp, options, progress)?),
+            temp,
+            path.to_path_buf(),
+            size,
+        )));
+    }
+    let inner: Box<dyn ArchiveWriter> = match options.format {
         ArchiveFormat::Zip => {
-            Ok(Box::new(zip_writer::ZipArchiveWriter::create(path, options, progress)?))
+            Box::new(zip_writer::ZipArchiveWriter::create(path, options, progress)?)
         }
         ArchiveFormat::SevenZ => {
-            Ok(Box::new(sevenz_writer::SevenZArchiveWriter::create(path, options, progress)?))
+            Box::new(sevenz_writer::SevenZArchiveWriter::create(path, options, progress)?)
         }
         ArchiveFormat::Rar => bail!("RAR 为只读格式（版权限制），EasyZip 不支持创建 RAR 归档"),
-    }
+        ArchiveFormat::Tar => bail!("tar 系为只读格式，EasyZip 暂不支持创建 tar 归档"),
+    };
+    Ok(inner)
 }
 
 pub fn open_reader(path: &Path, password: Option<&str>) -> Result<Box<dyn ArchiveReader>> {
+    // 7z 分卷：从任一卷定位首卷 .7z.001，拼接为临时整包后按普通 7z 打开
+    if let Some(first) = split_first_volume(path).filter(|p| p.exists()) {
+        let (temp, _) = split::join_volumes(&first)?;
+        let inner = sevenz_reader::SevenZArchiveReader::open(&temp, password)?;
+        return Ok(Box::new(split::SplitArchiveReader::new(Box::new(inner), temp)));
+    }
     match detect_format(path)? {
         ArchiveFormat::Zip => Ok(Box::new(zip_reader::ZipArchiveReader::open(path, password)?)),
         ArchiveFormat::SevenZ => {
             Ok(Box::new(sevenz_reader::SevenZArchiveReader::open(path, password)?))
         }
         ArchiveFormat::Rar => Ok(Box::new(rar_reader::RarArchiveReader::open(path, password)?)),
+        ArchiveFormat::Tar => Ok(Box::new(tar_reader::TarArchiveReader::open(path, password)?)),
     }
 }
 
@@ -293,5 +353,57 @@ mod tests {
         assert!(files[0].is_dir);
         assert_eq!(files[0].size, 0);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn sevenz_split_roundtrip() {
+        let dir = tmp("split-rt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("payload.bin");
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 253) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+
+        // 压缩为 7z 分卷（256 B/卷 → 应产生多卷）
+        let dest = dir.join("out.7z");
+        let opts = CompressOptions {
+            format: ArchiveFormat::SevenZ,
+            level: 0,
+            password: None,
+            volume_size: Some(256),
+        };
+        let mut w = create_writer(&dest, &opts).unwrap();
+        w.add_file(&src, Path::new("payload.bin")).unwrap();
+        w.finish().unwrap();
+
+        assert!(dir.join("out.7z.001").exists(), "首卷应存在");
+        assert!(dir.join("out.7z.002").exists(), "应有第二卷");
+        assert!(!dest.exists(), "整包临时文件不应留在目标名上");
+        // 同目录不应残留 .ezsplit 临时文件
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains("ezsplit"))
+            .collect();
+        assert!(leftovers.is_empty(), "临时整包未清理：{leftovers:?}");
+
+        // 缺卷应报错且指出缺失卷名
+        std::fs::remove_file(dir.join("out.7z.002")).unwrap();
+        let err = match open_reader(&dir.join("out.7z.001"), None) {
+            Ok(_) => panic!("缺卷时不应成功打开"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains(".002"), "缺卷错误应指明缺失文件：{err}");
+
+        // 完整链路：重建 → 分卷解压
+        let mut w = create_writer(&dest, &opts).unwrap();
+        w.add_file(&src, Path::new("payload.bin")).unwrap();
+        w.finish().unwrap();
+        let mut r = open_reader(&dir.join("out.7z.001"), None).unwrap();
+        assert_eq!(r.entries().len(), 1);
+        let out = dir.join("extracted");
+        r.extract_all(&out, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {})).unwrap();
+        assert_eq!(std::fs::read(out.join("payload.bin")).unwrap(), data);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

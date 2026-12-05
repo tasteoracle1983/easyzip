@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 fn opts(password: Option<&str>) -> CompressOptions {
     CompressOptions {
+        volume_size: None,
         format: ArchiveFormat::SevenZ,
         level: 5,
         password: password.map(str::to_string),

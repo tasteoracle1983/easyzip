@@ -56,6 +56,9 @@ pub struct CompressRequest {
     /// zip / 7z；省略时按输出扩展名推断
     #[serde(default)]
     pub format: Option<String>,
+    /// 分卷大小（字节，仅 7z）；省略/None = 不分卷
+    #[serde(default)]
+    pub volume_size: Option<u64>,
 }
 
 fn default_level() -> i64 {
@@ -723,6 +726,7 @@ async fn start_compress(
                 format: resolve_format(req.format.as_deref(), Some(&req.output)),
                 level: req.level,
                 password: req.password.clone(),
+                volume_size: req.volume_size,
             };
 
             // 进度按「已读源字节」上报，交给归档库在压缩过程中回调
@@ -964,6 +968,67 @@ fn resident_enabled() -> bool {
     current_settings().resident
 }
 
+/// 显示并聚焦主窗口（供托盘点击 / 单实例二次启动等场景复用）。
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+/// 创建系统托盘图标：左键单击显示/收起主窗口，右键菜单含打开与退出。
+/// 常驻模式下关闭窗口会隐藏到托盘；非常驻时托盘仅作为快捷入口。
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{TrayIconBuilder, TrayIconEvent};
+
+    let open = MenuItem::with_id(app, "tray-open", "打开 EasyZip", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray-quit", "退出 EasyZip", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+
+    TrayIconBuilder::with_id("easyzip-tray")
+        .icon(
+            app.default_window_icon()
+                .cloned()
+                .ok_or_else(|| tauri::Error::AssetNotFound("default window icon".into()))?,
+        )
+        .tooltip("EasyZip — Ctrl+Alt+Z 就地压缩/解压")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-open" => show_main_window(app),
+            "tray-quit" => {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.close();
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(win) = app.get_webview_window("main")
+                    && win.is_visible().unwrap_or(false)
+                    && win.is_focused().unwrap_or(false)
+                {
+                    // 已在前台：左键再次点击则收起到托盘
+                    let _ = win.hide();
+                } else {
+                    show_main_window(app);
+                }
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
 #[tauri::command]
 fn get_settings() -> AppSettings {
     current_settings()
@@ -1123,9 +1188,32 @@ fn process_native_drop(app: &AppHandle, paths: &[PathBuf]) -> bool {
 }
 
 fn is_archive_file(p: &Path) -> bool {
+    // tar 系：兼顾 .tar.gz 这类双扩展名（extension() 只取 gz）
+    let name_lower = p
+        .file_name()
+        .map(|n| n.to_ascii_lowercase().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if ["tar.gz", "tar.bz2", "tar.xz", "tar.zst"].iter().any(|e| name_lower.ends_with(e)) {
+        return true;
+    }
+    // 7z 分卷：.7z.001 ... .7z.999
+    if name_lower.len() >= 8 {
+        let (base, seq) = name_lower.split_at(name_lower.len() - 3);
+        if seq.bytes().all(|c| c.is_ascii_digit()) && base.ends_with(".7z.") {
+            return true;
+        }
+    }
     matches!(
         p.extension().map(|e| e.to_ascii_lowercase().to_string_lossy().into_owned()).as_deref(),
-        Some("zip") | Some("7z") | Some("rar")
+        Some("zip")
+            | Some("7z")
+            | Some("rar")
+            | Some("tar")
+            | Some("tgz")
+            | Some("tbz2")
+            | Some("tbz")
+            | Some("txz")
+            | Some("tzst")
     )
 }
 
@@ -1560,6 +1648,7 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
                 format: if format == "7z" { ArchiveFormat::SevenZ } else { ArchiveFormat::Zip },
                 level,
                 password: None,
+                volume_size: None,
             };
             let last = Mutex::new(Instant::now());
             let app3 = app2.clone();
@@ -1891,15 +1980,15 @@ pub fn run() {
                 .build(),
         )
         .manage(Tasks::default())
-        // 常驻后台：关闭窗口最小化（程序继续运行，全局热键随时可用）
-        // 主页拖放不再由 Rust 接管：拖放事件透传给前端（单压缩包=打开，其余=压缩向导）；
+        // 常驻后台：关闭窗口隐藏到系统托盘（程序继续运行，全局热键随时可用；
+        // 从托盘左键或右键菜单可重新打开）。主页拖放仍透传给前端；
         // 无感压缩/解压由全局热键 Ctrl+Alt+Z（读剪贴板）承担
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && resident_enabled()
             {
                 api.prevent_close();
-                let _ = window.minimize();
+                let _ = window.hide();
             }
         })
         .register_uri_scheme_protocol("preview", |_ctx, request| {
@@ -1972,6 +2061,8 @@ pub fn run() {
             // 顶层窗口注册 OLE drop target：接收「拖到任务栏图标」的投递
             #[cfg(windows)]
             taskbar_drop::install(app.handle());
+            // 系统托盘：左键开关窗口，右键菜单；常驻模式下关闭窗口隐藏到托盘
+            setup_tray(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

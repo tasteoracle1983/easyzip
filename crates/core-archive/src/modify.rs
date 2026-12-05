@@ -109,7 +109,12 @@ pub fn modify_archive(req: &ModifyRequest) -> Result<usize> {
         format.extension()
     ));
 
-    let options = crate::CompressOptions { format, level: 6, password: req.password.clone() };
+    let options = crate::CompressOptions {
+        format,
+        level: 6,
+        password: req.password.clone(),
+        volume_size: None,
+    };
     {
         let mut writer = create_writer(&tmp_path, &options)?;
         for item in &pending {

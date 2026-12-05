@@ -106,8 +106,8 @@ async function officePreview(dataUrl: string, ext: string): Promise<OfficePrevie
     const xml = await core.async("string");
     const title = xml.match(/<dc:title>([\s\S]*?)<\/dc:title>/)?.[1];
     const author = xml.match(/<dc:creator>([\s\S]*?)<\/dc:creator>/)?.[1];
-    if (title) lines.push(`标题：${strip(title)}`);
-    if (author) lines.push(`作者：${strip(author)}`);
+    if (title) lines.push(t("preview.metaTitle", { v: strip(title) }));
+    if (author) lines.push(t("preview.metaAuthor", { v: strip(author) }));
   }
   if (ext === "docx") {
     const doc = zip.file("word/document.xml");
@@ -150,7 +150,7 @@ async function officePreview(dataUrl: string, ext: string): Promise<OfficePrevie
     const slides = Object.keys(zip.files)
       .filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
       .sort((a, b) => Number(a.match(/slide(\d+)/)?.[1]) - Number(b.match(/slide(\d+)/)?.[1]));
-    if (slides.length === 0) lines.push("（此演示文稿没有幻灯片内容）");
+    if (slides.length === 0) lines.push(t("preview.pptxEmpty"));
     for (const slide of slides) {
       const xml = await zip.file(slide)!.async("string");
       const texts = [...xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g)].map((m) => strip(m[1]));
@@ -368,7 +368,7 @@ export default function QuickLook({
             const nb = Number(b.match(/Page_(\d+)/i)?.[1] ?? 0);
             return na - nb;
           });
-        if (!pages.length) throw new Error("未找到 OFD 页面内容");
+        if (!pages.length) throw new Error(t("preview.ofdNoPages"));
         if (cancelled) return;
         setOfdPages(pages.length);
 
