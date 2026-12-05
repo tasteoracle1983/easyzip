@@ -59,6 +59,15 @@ jobs:
           Copy-Item target/debug/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-x86_64-pc-windows-msvc.exe"
           Write-Host "Staged easyzip-x86_64-pc-windows-msvc.exe (debug, for compile)"
 
+      # tauri.conf.json 的 resources 通配要求至少匹配一个文件，且 tauri build
+      # script 在 cargo test（编译 easyzip-gui）阶段就校验 glob，所以占位文件
+      # 必须在 Verify 之前就位。CI 没有本地 MSIX 证书，安装包将只含经典右键菜单
+      - name: Ensure MSIX resource dirs exist
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps/gui/src-tauri/shellext/Assets | Out-Null
+          Set-Content -Path apps/gui/src-tauri/shellext/Assets/.placeholder -Value "CI placeholder (no local MSIX signing cert)" -Encoding UTF8
+
       - name: Verify (fmt / test)
         run: |
           cargo fmt --all -- --check
@@ -72,14 +81,6 @@ jobs:
           $triple = (rustc -vV | Select-String "^host:").ToString() -replace "^host:\s*", ""
           Copy-Item target/release/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-$triple.exe" -Force
           Write-Host "Staged easyzip-$triple.exe"
-
-      # tauri.conf.json 的 resources 通配要求至少匹配一个文件；CI 没有本地 MSIX
-      # 证书，放一个占位文件让 glob 匹配（安装包将只含经典右键菜单）
-      - name: Ensure MSIX resource dirs exist
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path apps/gui/src-tauri/shellext/Assets | Out-Null
-          Set-Content -Path apps/gui/src-tauri/shellext/Assets/.placeholder -Value "CI placeholder (no local MSIX signing cert)" -Encoding UTF8
 
       - name: Build NSIS installer
         working-directory: apps/gui
