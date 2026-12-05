@@ -14,6 +14,11 @@ rustup-init.exe
 # Tauri externalBin staged by scripts/package.ps1
 apps/gui/src-tauri/binaries/
 
+# MSIX payload staged locally by scripts/package.ps1 (keep committed source files)
+apps/gui/src-tauri/shellext/*
+!apps/gui/src-tauri/shellext/register-msix.ps1
+!apps/gui/src-tauri/shellext/README.md
+
 # --- build / debug artifacts (keep local, exclude from repo) ---
 *.obj
 *.exp

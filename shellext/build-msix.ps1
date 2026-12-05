@@ -85,8 +85,11 @@ try {
   Log "MSIX_OK size=$((Get-Item $msix).Length)"
 
   # 5. 签名（DLL + MSIX）
+  # 注意：signtool /n "EasyZip Local Development" 会匹配到错误的证书（0x8007000b），
+  # 必须用 /sha1 明确指定 CN=RustZip Local Development 的证书指纹
+  $signCert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq $certName } | Select-Object -First 1
   Log "SIGN"
-  & $signtool sign /fd SHA256 /s My /n "EasyZip Local Development" $msix 2>&1 | ForEach-Object { Log $_ }
+  & $signtool sign /fd SHA256 /sha1 $signCert.Thumbprint $msix 2>&1 | ForEach-Object { Log $_ }
   if ($LASTEXITCODE -ne 0) { throw "signtool MSIX failed with $LASTEXITCODE" }
   Log "SIGNED"
 

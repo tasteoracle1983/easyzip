@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useAppVersion } from "./version";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 import {
@@ -552,6 +553,7 @@ export default function App() {
     () => tasks.filter((t) => t.status === "running").length,
     [tasks],
   );
+  const appVersion = useAppVersion();
 
   return (
     <div className="flex h-full">
@@ -560,7 +562,7 @@ export default function App() {
           <img src={APP_ICON} alt="EasyZip" className="h-7 w-7 rounded-md" />
           <div>
             <div className="text-[14px] font-medium leading-tight">EasyZip</div>
-            <div className="text-[11px] text-faint">v0.3.0</div>
+            <div className="text-[11px] text-faint">{appVersion ? `v${appVersion}` : ""}</div>
           </div>
         </div>
 

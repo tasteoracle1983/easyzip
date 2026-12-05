@@ -24,7 +24,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $gui  = Join-Path $root "apps\gui"
 $srcTauri = Join-Path $gui "src-tauri"
 # resolve the effective target dir (respects .cargo/config.toml target-dir)
+Push-Location $root
 $targetDir = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+Pop-Location
 $relDir = Join-Path $targetDir "release"
 
 # 0. target triple (externalBin requires the -<triple> suffix)
@@ -48,6 +50,21 @@ New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 Copy-Item -Force (Join-Path $relDir "easyzip.exe") `
     (Join-Path $binDir "easyzip-$hostTriple.exe")
 
+# 3.5 bundle the signed sparse MSIX (Win11 first-level context menu) as resources.
+#     Built once by shellext\build-msix.ps1; skipped with a warning if absent.
+$staging  = Join-Path $root "shellext\staging"
+$msixFile = Join-Path $root "shellext\build\EasyZip.ContextMenu.msix"
+if ((Test-Path $staging) -and (Test-Path $msixFile)) {
+    $dst = Join-Path $srcTauri "shellext"
+    New-Item -ItemType Directory -Force -Path (Join-Path $dst "Assets") | Out-Null
+    Copy-Item -Force (Join-Path $staging "*") $dst
+    Copy-Item -Force (Join-Path $staging "Assets\*") (Join-Path $dst "Assets")
+    Copy-Item -Force $msixFile $dst
+    Write-Host "Bundled MSIX: EasyZip.ContextMenu.msix -> $dst"
+} else {
+    Write-Warning "MSIX not found (run shellext\build-msix.ps1) - setup will only register the classic context menu"
+}
+
 # 4. full Tauri build (frontend + cargo release + NSIS bundle)
 Push-Location $gui
 npm run tauri build
@@ -55,7 +72,16 @@ if ($LASTEXITCODE -ne 0) { Pop-Location; throw "tauri build failed" }
 Pop-Location
 
 $nsisDir  = Join-Path $relDir "bundle\nsis"
-$setupExe = Get-ChildItem $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+# keep only the freshly built setup (stale setups from older versions would
+# otherwise be picked by name order and misreported below)
+Get-ChildItem $nsisDir -Filter "*-setup.exe" |
+    Where-Object { $_.LastWriteTime -lt (Get-Date) } |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -Skip 1 |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+$setupExe = Get-ChildItem $nsisDir -Filter "*-setup.exe" |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
 if (-not $setupExe) { throw "setup.exe not found in $nsisDir" }
 
 # 5. optional signing

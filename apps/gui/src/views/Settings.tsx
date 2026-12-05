@@ -3,6 +3,7 @@ import { api, friendlyError, humanSize, type AppSettings } from "../api";
 import { t, type Lang } from "../i18n";
 import { Button, Card, Modal } from "../ui";
 import { DONATE_QR } from "../donate-qr";
+import { useAppVersion } from "../version";
 
 function Toggle({
   on,
@@ -57,6 +58,7 @@ export default function Settings({
   resident: boolean;
   applySettings: (s: AppSettings) => Promise<void>;
 }) {
+  const appVersion = useAppVersion();
   const [clipBytes, setClipBytes] = useState<number | null>(null);
   const [showDonate, setShowDonate] = useState(false);
   const [residentOn, setResidentOn] = useState(resident);
@@ -321,7 +323,7 @@ export default function Settings({
         <h2 className="mb-2 text-[13.5px] font-medium">{t("settings.about")}</h2>
         <dl className="grid grid-cols-[90px_1fr] gap-y-1.5 text-[12.5px]">
           <dt className="text-faint">{t("settings.version")}</dt>
-          <dd>0.3.0（M5）</dd>
+          <dd>{appVersion || "—"}</dd>
           <dt className="text-faint">{t("settings.engine")}</dt>
           <dd>zip 9.9 + sevenz-rust2 0.27（AES-256）</dd>
           <dt className="text-faint">{t("settings.ui")}</dt>

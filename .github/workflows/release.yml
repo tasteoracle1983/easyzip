@@ -73,6 +73,14 @@ jobs:
           Copy-Item target/release/easyzip.exe "apps/gui/src-tauri/binaries/easyzip-$triple.exe" -Force
           Write-Host "Staged easyzip-$triple.exe"
 
+      # tauri.conf.json 的 resources 通配要求至少匹配一个文件；CI 没有本地 MSIX
+      # 证书，放一个占位文件让 glob 匹配（安装包将只含经典右键菜单）
+      - name: Ensure MSIX resource dirs exist
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps/gui/src-tauri/shellext/Assets | Out-Null
+          Set-Content -Path apps/gui/src-tauri/shellext/Assets/.placeholder -Value "CI placeholder (no local MSIX signing cert)" -Encoding UTF8
+
       - name: Build NSIS installer
         working-directory: apps/gui
         run: npm run tauri build

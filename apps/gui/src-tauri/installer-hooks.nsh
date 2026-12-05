@@ -43,6 +43,12 @@
   ; Verb commands resolve easyzip.exe next to the GUI at runtime.
   nsExec::ExecToLog '"$INSTDIR\easyzip.exe" register-context-menu'
   Pop $R0
+
+  ; Win11 first-level context menu: register the bundled sparse MSIX.
+  ; Tolerated failure (exit 1) = signing cert not trusted on this machine,
+  ; user still gets the classic menu under "Show more options".
+  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\shellext\register-msix.ps1"'
+  Pop $R0
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

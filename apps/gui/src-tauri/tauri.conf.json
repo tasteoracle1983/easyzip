@@ -41,6 +41,10 @@
     "externalBin": [
       "binaries/easyzip"
     ],
+    "resources": [
+      "shellext/*",
+      "shellext/Assets/*"
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
