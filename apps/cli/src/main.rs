@@ -745,7 +745,12 @@ fn cmd_convert(
     if !src.is_file() {
         anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", src.display().to_string().as_str())]));
     }
-    let dest = src.with_extension(fmt.extension());
+    // zst 目标固定 tar-in-zstd 布局，命名与 GUI 规则一致：a.zip → a.tar.zst
+    let dest = if fmt.extension() == "zst" {
+        src.with_extension("tar.zst")
+    } else {
+        src.with_extension(fmt.extension())
+    };
     if dest == src {
         anyhow::bail!(core_i18n::trf("cli.err.unsupported_format", &[("f", fmt.extension())]));
     }

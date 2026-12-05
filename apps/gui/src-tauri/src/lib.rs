@@ -659,6 +659,7 @@ async fn open_nested_archive(
     archive: String,
     entry: String,
     password: Option<String>,
+    entry_password: Option<String>,
 ) -> Result<ArchiveView, String> {
     let outer_name = file_name(&archive);
     let entry_display = entry.rsplit('/').next().unwrap_or(entry.as_str()).to_string();
@@ -671,7 +672,8 @@ async fn open_nested_archive(
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         reader.extract_one(Path::new(&entry), &dir).map_err(|e| e.to_string())?;
         let inner = dir.join(&entry);
-        let inner_reader = open_reader(&inner, None).map_err(|e| e.to_string())?;        let entries = inner_reader
+        let inner_reader = open_reader(&inner, entry_password.as_deref()).map_err(|e| e.to_string())?;
+        let entries = inner_reader
             .entries()
             .into_iter()
             .map(|e| EntryView {

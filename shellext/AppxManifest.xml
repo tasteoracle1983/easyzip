@@ -10,7 +10,7 @@
 
   <Identity Name="EasyZip.ContextMenu"
             Publisher="CN=RustZip Local Development"
-            Version="2.0.0.1"
+            Version="2.1.0.0"
             ProcessorArchitecture="x64" />
 
   <Properties>

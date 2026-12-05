@@ -51,6 +51,8 @@ export default function App() {
   const [archive, setArchive] = useState<ArchiveView | null>(null);
   /// 嵌套浏览栈：进入内层压缩包时压入外层视图，返回时弹出
   const [nestedStack, setNestedStack] = useState<ArchiveView[]>([]);
+  /// 与 nestedStack 平行的密码栈：进入嵌套前记录外层密码，返回时恢复
+  const [nestedPwStack, setNestedPwStack] = useState<(string | null)[]>([]);
   // 当前归档打开时所用的密码（null = 无密码）。复制/解压复用它，不再每次弹框。
   const [archivePassword, setArchivePassword] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -460,13 +462,21 @@ export default function App() {
   }
 
   /// 双击归档内的压缩包条目：进入嵌套浏览（临时解包后按普通归档打开）
-  async function openNested(entry: string) {
+  /// 内层包加密时追问一次密码并重试（entryPw 供递归重试传入）
+  async function openNested(entry: string, entryPw?: string | null) {
     if (!archive) return;
     try {
-      const inner = await api.openNestedArchive(archive.path, entry, archivePassword);
+      const inner = await api.openNestedArchive(archive.path, entry, archivePassword, entryPw ?? null);
       setNestedStack((s) => [...s, archive]);
+      setNestedPwStack((s) => [...s, archivePassword]);
       setArchive(inner);
+      setArchivePassword(entryPw ?? null);
     } catch (e) {
+      const msg = String(e);
+      if (/密码|加密|password/i.test(msg)) {
+        const asked = window.prompt(t("err.encryptedPrompt")) ?? "";
+        if (asked.trim()) return openNested(entry, asked.trim());
+      }
       notify(t("err.openFailed") + friendlyError(e), "err");
     }
   }
@@ -475,8 +485,11 @@ export default function App() {
   function exitNested(): boolean {
     if (nestedStack.length === 0 || !archive) return false;
     const prev = nestedStack[nestedStack.length - 1];
+    const prevPw = nestedPwStack[nestedPwStack.length - 1];
     setNestedStack((s) => s.slice(0, -1));
+    setNestedPwStack((s) => s.slice(0, -1));
     setArchive(prev);
+    setArchivePassword(prevPw ?? null);
     void api.cleanupNested(archive.path).catch(() => undefined);
     return true;
   }
