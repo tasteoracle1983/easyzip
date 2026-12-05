@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>轻量、极速、高颜值的 Windows 压缩工具</b><br>
-  ZIP / 7Z 读写 · RAR 只读 · Win11 右键菜单 · 全局热键无感压缩 · Office 文档高保真预览
+  ZIP / 7Z 读写 · RAR / tar 系只读 · 7Z 分卷 · Win11 右键菜单 · 全局热键无感压缩 · Office 文档高保真预览
 </p>
 
 <p align="center">
@@ -11,17 +11,32 @@
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green">
 </p>
 
-EasyZip 用 Rust + Tauri 2 构建：安装包 5.7 MB、原生性能、不夹带浏览器运行时依赖（复用系统 WebView2）。
+EasyZip 用 Rust + Tauri 2 构建：安装包约 3.9 MB、原生性能、不夹带浏览器运行时依赖（复用系统 WebView2）。
+
+## 截图
+
+| 主页 | 归档浏览 |
+| --- | --- |
+| ![主页](docs/screenshots/home.png) | ![归档浏览](docs/screenshots/archive-browser.png) |
+
+| 任务中心 | 设置 |
+| --- | --- |
+| ![任务中心](docs/screenshots/task-center.png) | ![设置](docs/screenshots/settings.png) |
+
+| Win11 一级右键菜单 |
+| --- |
+| ![右键菜单](docs/screenshots/context-menu.png) |
 
 ## 功能
 
-- **格式支持**：ZIP / 7Z 完整读写（LZMA2、AES-256 加密、solid）；RAR4/RAR5 只读（官方 UnRAR 库，支持加密与多卷）
+- **格式支持**：ZIP / 7Z 完整读写（LZMA2、AES-256 加密、solid）；RAR4/RAR5 只读（官方 UnRAR 库，支持加密与多卷）；tar 全家桶只读解压（tar / tar.gz / tgz / tar.bz2 / tar.xz / tar.zst 等）
+- **分卷压缩**：7Z 分卷（`.7z.001/.002…`），与 7-Zip 完全兼容互通；解压时自动拼接、缺卷报错指明缺失卷名
 - **资源管理器集成**：Win11 右键一级菜单（MSIX 稀疏包）+ 经典右键动词，无需管理员权限
-- **智能快捷操作**：资源管理器选中文件 → `Ctrl+C` → 按 `Ctrl+Alt+Z`，就地生成压缩包；压缩包则就地解压。全程无需打开窗口
+- **智能快捷操作**：资源管理器选中文件 → `Ctrl+C` → 按 `Ctrl+Alt+Z`，就地生成压缩包；压缩包则就地解压。全程无需打开窗口，常驻后台收纳至系统托盘
 - **Office 高保真预览**：docx / xlsx / pptx 双方案预览——内置快速渲染，或调用本机 Office/WPS 转 PDF 高保真呈现
 - **从压缩包复制文件**：浏览界面勾选条目 → 资源管理器直接 `Ctrl+V`
-- **任务栏进度、后台常驻、开机自启**、中英双语、深浅色主题
-- **CLI**：压缩 / 解压 / 列表 / 剪贴板提取全部可用，脚本化友好
+- **任务中心、任务栏进度、开机自启**、中英双语、5 套配色主题 + 深浅色
+- **CLI**：压缩 / 解压 / 列表 / 剪贴板提取全部可用，支持 `--volume` 分卷，脚本化友好
 
 ## 安全设计
 
@@ -72,11 +87,12 @@ easyzip/
 │   ├── cli/                 # CLI 二进制（右键菜单 / 脚本调用）
 │   └── gui/                 # Tauri 2 + React 前端
 ├── crates/
-│   ├── core-archive/        # ZIP/7Z 读写 + RAR 只读（UnRAR 库）
+│   ├── core-archive/        # ZIP/7Z 读写 + RAR/tar 系只读 + 7Z 分卷（UnRAR 库）
 │   ├── core-security/       # Zip Slip / 符号链接防护
 │   ├── core-clipboard/      # CF_HDROP 剪贴板集成
 │   ├── core-context/        # 右键菜单注册
 │   └── core-i18n/           # 中英文案
+├── docs/screenshots/        # README 截图
 ├── shellext/                # Win11 一级菜单 COM DLL + MSIX 稀疏包
 └── scripts/package.ps1      # 一键打包
 ```
