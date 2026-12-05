@@ -52,12 +52,7 @@ fn raw_entry_name(path: &Path) -> String {
 
 fn fmt_src_mtime(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
-    let secs = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
+    let secs = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     use chrono_like::days_from_civil;
     // 复用 core-archive 的 civil 算法：本地不引第三方时间库，粗略按日历日换算
     let days = (secs / 86_400) as i64;

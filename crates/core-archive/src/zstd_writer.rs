@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{ArchiveWriter, CompressOptions, ByteProgress};
+use crate::{ArchiveWriter, ByteProgress, CompressOptions};
 
 /// zstd 0.13 的 `Encoder::new` 固定产出 `Encoder<'static>`（无借用词典），可直接存储。
 type ZEncoder = zstd::stream::write::Encoder<'static, File>;
@@ -20,9 +20,14 @@ enum Layout {
     /// 尚未决定；持有第一个待写文件（绝对路径、归档内名字）。
     Undecided,
     /// 裸帧：单个文件直接压缩。
-    Raw { file: PathBuf, name: PathBuf },
+    Raw {
+        file: PathBuf,
+        name: PathBuf,
+    },
     /// tar + zst。
-    Tar { builder: tar::Builder<ZEncoder> },
+    Tar {
+        builder: tar::Builder<ZEncoder>,
+    },
     Done,
 }
 
@@ -33,21 +38,26 @@ pub struct ZstdArchiveWriter {
 }
 
 impl ZstdArchiveWriter {
-    pub fn create(path: &Path, options: &CompressOptions, progress: Option<ByteProgress>) -> Result<Self> {
+    pub fn create(
+        path: &Path,
+        options: &CompressOptions,
+        progress: Option<ByteProgress>,
+    ) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
         // CLI/GUI 的 level 是 0-9（ZIP 语义），映射到 zstd 的 1-19（3 为默认）
-        let level: i32 = if options.level <= 0 { 3 } else { (options.level * 2).clamp(1, 19) as i32 };
+        let level: i32 =
+            if options.level <= 0 { 3 } else { (options.level * 2).clamp(1, 19) as i32 };
         let file = File::create(path).with_context(|| format!("无法创建：{}", path.display()))?;
         let mut encoder = zstd::stream::Encoder::new(file, level)?;
         // 多线程压缩（zstdmt）：失败不影响正确性，静默回退单线程。
-        let threads = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4).min(8);
+        let threads =
+            std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4).min(8);
         let _ = encoder.multithread(threads);
         let encoder: ZEncoder = encoder;
         Ok(Self { progress, layout: Layout::Undecided, encoder: Some(encoder) })
     }
-
 
     /// 报告「已读源字节」进度。
     fn report(&self, n: u64) {
@@ -75,11 +85,7 @@ impl ZstdArchiveWriter {
 }
 
 /// 把磁盘文件作为 tar 条目写入（流式读盘，不占内存）。
-fn append_file_to_tar(
-    builder: &mut tar::Builder<ZEncoder>,
-    abs: &Path,
-    rel: &Path,
-) -> Result<()> {
+fn append_file_to_tar(builder: &mut tar::Builder<ZEncoder>, abs: &Path, rel: &Path) -> Result<()> {
     let mut f = File::open(abs).with_context(|| format!("无法读取源文件：{}", abs.display()))?;
     let meta = f.metadata()?;
     let mut header = tar::Header::new_gnu();
@@ -150,7 +156,8 @@ impl ArchiveWriter for ZstdArchiveWriter {
             }
             Layout::Raw { file, .. } => {
                 // 单文件裸帧：流式压缩（用完放回，finish 统一收尾）
-                let mut encoder = self.encoder.take().ok_or_else(|| anyhow::anyhow!("zstd 编码器已结束"))?;
+                let mut encoder =
+                    self.encoder.take().ok_or_else(|| anyhow::anyhow!("zstd 编码器已结束"))?;
                 let mut f = File::open(&file)
                     .with_context(|| format!("无法读取源文件：{}", file.display()))?;
                 let copied = std::io::copy(&mut f, &mut encoder)?;
@@ -187,7 +194,11 @@ mod tests {
         std::fs::write(&src, b"hello zstd").unwrap();
 
         let dest = root.join("note.txt.zst");
-        let mut w = create_writer(&dest, &CompressOptions { format: ArchiveFormat::Zstd, ..Default::default() }).unwrap();
+        let mut w = create_writer(
+            &dest,
+            &CompressOptions { format: ArchiveFormat::Zstd, ..Default::default() },
+        )
+        .unwrap();
         w.add_file(&src, Path::new("note.txt")).unwrap();
         w.finish().unwrap();
 
@@ -201,7 +212,12 @@ mod tests {
         assert_eq!(entries[0].relative_path, Path::new("note.txt"));
         assert_eq!(entries[0].size, 10);
         let out = root.join("out");
-        r.extract_all(&out, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), Box::new(|_, _| {})).unwrap();
+        r.extract_all(
+            &out,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            Box::new(|_, _| {}),
+        )
+        .unwrap();
         assert_eq!(std::fs::read(out.join("note.txt")).unwrap(), b"hello zstd");
 
         std::fs::remove_dir_all(&root).unwrap();
@@ -215,7 +231,11 @@ mod tests {
         std::fs::write(root.join("pkg/sub/b.txt"), b"beta!").unwrap();
 
         let dest = root.join("pkg.tar.zst");
-        let mut w = create_writer(&dest, &CompressOptions { format: ArchiveFormat::Zstd, ..Default::default() }).unwrap();
+        let mut w = create_writer(
+            &dest,
+            &CompressOptions { format: ArchiveFormat::Zstd, ..Default::default() },
+        )
+        .unwrap();
         w.add_dir(&root.join("pkg"), Path::new("pkg")).unwrap();
         w.add_file(&root.join("pkg/a.txt"), Path::new("pkg/a.txt")).unwrap();
         w.add_file(&root.join("pkg/sub/b.txt"), Path::new("pkg/sub/b.txt")).unwrap();
@@ -225,7 +245,12 @@ mod tests {
         let entries = r.entries();
         assert_eq!(entries.iter().filter(|e| !e.is_dir).count(), 2);
         let out = root.join("out");
-        r.extract_all(&out, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), Box::new(|_, _| {})).unwrap();
+        r.extract_all(
+            &out,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            Box::new(|_, _| {}),
+        )
+        .unwrap();
         assert_eq!(std::fs::read(out.join("pkg/sub/b.txt")).unwrap(), b"beta!");
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -238,7 +263,11 @@ mod tests {
         let mut f = std::fs::File::create(root.join("x.bin")).unwrap();
         f.write_all(&[0u8; 4096]).unwrap();
         let dest = root.join("x.bin.zst");
-        let mut w = create_writer(&dest, &CompressOptions { format: ArchiveFormat::Zstd, level: 0, ..Default::default() }).unwrap();
+        let mut w = create_writer(
+            &dest,
+            &CompressOptions { format: ArchiveFormat::Zstd, level: 0, ..Default::default() },
+        )
+        .unwrap();
         w.add_file(&root.join("x.bin"), Path::new("x.bin")).unwrap();
         w.finish().unwrap();
         assert!(dest.exists());

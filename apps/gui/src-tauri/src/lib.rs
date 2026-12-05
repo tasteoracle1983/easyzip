@@ -12,8 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Theme, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use core_archive::{
-    ArchiveFormat, CompressOptions, ModifyRequest, collect_files,
-    modify_archive, open_reader,
+    ArchiveFormat, CompressOptions, ModifyRequest, collect_files, modify_archive, open_reader,
 };
 
 #[derive(Debug, Serialize, Clone)]
@@ -183,10 +182,7 @@ async fn preview_entry(
         let paths = staging
             .stage(Path::new(&archive), &[PathBuf::from(&entry)], password.as_deref())
             .map_err(|e| e.to_string())?;
-        let path = paths
-            .into_iter()
-            .next()
-            .ok_or_else(|| core_i18n::tr("preview.unavailable"))?;
+        let path = paths.into_iter().next().ok_or_else(|| core_i18n::tr("preview.unavailable"))?;
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let staging_path = path.to_string_lossy().to_string();
 
@@ -377,8 +373,7 @@ fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String
     use std::hash::{Hash, Hasher};
 
     let src = Path::new(source);
-    let meta =
-        std::fs::metadata(src).map_err(|_| core_i18n::tr("preview.stale"))?;
+    let meta = std::fs::metadata(src).map_err(|_| core_i18n::tr("preview.stale"))?;
     let ext = Path::new(name)
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -648,7 +643,9 @@ fn recent_archives(app: AppHandle) -> Vec<String> {
 pub struct NestedTemp(pub Arc<Mutex<Vec<PathBuf>>>);
 
 fn nested_root() -> Option<PathBuf> {
-    std::env::var("LOCALAPPDATA").ok().map(|base| PathBuf::from(base).join("EasyZip").join("nested"))
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|base| PathBuf::from(base).join("EasyZip").join("nested"))
 }
 
 /// 打开归档内部的压缩包（嵌套浏览）：把内层条目解到临时目录后按普通归档打开。
@@ -672,7 +669,8 @@ async fn open_nested_archive(
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         reader.extract_one(Path::new(&entry), &dir).map_err(|e| e.to_string())?;
         let inner = dir.join(&entry);
-        let inner_reader = open_reader(&inner, entry_password.as_deref()).map_err(|e| e.to_string())?;
+        let inner_reader =
+            open_reader(&inner, entry_password.as_deref()).map_err(|e| e.to_string())?;
         let entries = inner_reader
             .entries()
             .into_iter()
@@ -761,8 +759,7 @@ async fn start_extract(
             let total: u64 = reader.entries().iter().map(|e| e.size).sum();
             let app2 = app_handle.clone();
             let tid = task_id.clone();
-            let title =
-                core_i18n::trf("task.extract_name", &[("name", &file_name(&req.archive))]);
+            let title = core_i18n::trf("task.extract_name", &[("name", &file_name(&req.archive))]);
             reader.extract_all(
                 Path::new(&req.dest),
                 flag,
@@ -855,8 +852,10 @@ async fn start_compress(
 
         let result = (|| -> anyhow::Result<()> {
             let inputs: Vec<PathBuf> = req.paths.iter().map(PathBuf::from).collect();
-            let files =
-                core_archive::collect_files_excluding(&inputs, req.excludes.as_deref().unwrap_or(&[]))?;
+            let files = core_archive::collect_files_excluding(
+                &inputs,
+                req.excludes.as_deref().unwrap_or(&[]),
+            )?;
             let total: u64 = files.iter().map(|f| f.size).sum();
             let options = CompressOptions {
                 format: resolve_format(req.format.as_deref(), Some(&req.output)),
@@ -1329,9 +1328,7 @@ pub fn current_hotkey_display() -> String {
     let s = current_hotkey();
     let mut parts: Vec<String> = s
         .split('+')
-        .map(|p| {
-            if p.len() == 1 { p.to_uppercase() } else { capitalize_first(p) }
-        })
+        .map(|p| if p.len() == 1 { p.to_uppercase() } else { capitalize_first(p) })
         .collect();
     let key = parts.pop().unwrap_or_default();
     parts.sort_by_key(|m| match m.to_lowercase().as_str() {
@@ -1562,7 +1559,10 @@ fn handle_hotkey(app: &AppHandle) {
             desktop_notify(
                 app,
                 core_i18n::tr("hotkey.title"),
-                &core_i18n::trf("notify.hotkey_no_files", &[("hotkey", current_hotkey_display().as_str())]),
+                &core_i18n::trf(
+                    "notify.hotkey_no_files",
+                    &[("hotkey", current_hotkey_display().as_str())],
+                ),
             );
             return;
         }
@@ -1903,10 +1903,8 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
     app.state::<Tasks>().register(&id);
     let app2 = app.clone();
     let tid = id.clone();
-    let title = core_i18n::trf(
-        "task.extract_name",
-        &[("name", &file_name(&archive.to_string_lossy()))],
-    );
+    let title =
+        core_i18n::trf("task.extract_name", &[("name", &file_name(&archive.to_string_lossy()))]);
     let _ = app.emit(
         "task://update",
         TaskUpdate {
@@ -2025,9 +2023,9 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
                     message: None,
                 },
             );
-            place.map(|_| ()).map_err(|e| {
-                core_i18n::trf("task.place_failed", &[("err", e.as_str())])
-            })
+            place
+                .map(|_| ())
+                .map_err(|e| core_i18n::trf("task.place_failed", &[("err", e.as_str())]))
         }
     }
 }
@@ -2077,7 +2075,10 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
     app.state::<Tasks>().register(&id);
     let app2 = app.clone();
     let tid = id.clone();
-    let title = core_i18n::trf("task.compress_to", &[("dest", file_name(&output.to_string_lossy()).as_str())]);
+    let title = core_i18n::trf(
+        "task.compress_to",
+        &[("dest", file_name(&output.to_string_lossy()).as_str())],
+    );
     let _ = app.emit(
         "task://update",
         TaskUpdate {
@@ -2095,7 +2096,10 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
         core_i18n::tr("notify.compress_start"),
         &core_i18n::trf(
             "notify.files_to",
-            &[("n", paths.len().to_string().as_str()), ("dest", file_name(&output.to_string_lossy()).as_str())],
+            &[
+                ("n", paths.len().to_string().as_str()),
+                ("dest", file_name(&output.to_string_lossy()).as_str()),
+            ],
         ),
     );
 
@@ -2137,7 +2141,13 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
                     },
                 );
             });
-            core_archive::create_archive_from_files(&output, &options, &files, Some(progress), &flag)?;
+            core_archive::create_archive_from_files(
+                &output,
+                &options,
+                &files,
+                Some(progress),
+                &flag,
+            )?;
             Ok(())
         })();
 
@@ -2335,9 +2345,7 @@ async fn add_entries(
                 let name = abs
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
-                    .ok_or_else(|| {
-                        core_i18n::trf("preview.err.no_file_name", &[("p", &p)])
-                    })?;
+                    .ok_or_else(|| core_i18n::trf("preview.err.no_file_name", &[("p", &p)]))?;
                 let rel = if prefix.trim().is_empty() {
                     PathBuf::from(&name)
                 } else {

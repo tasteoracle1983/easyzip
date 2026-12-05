@@ -37,9 +37,7 @@ pub fn set_lang(lang: Option<Lang>) {
 
 /// 当前全局语言（未设置时探测系统）。
 pub fn lang() -> Lang {
-    LANG.read()
-        .unwrap_or_else(|p| p.into_inner())
-        .unwrap_or_else(Lang::detect_system)
+    LANG.read().unwrap_or_else(|p| p.into_inner()).unwrap_or_else(Lang::detect_system)
 }
 
 /// 取当前全局语言的文案。
@@ -75,12 +73,8 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         (Lang::EnUs, "task.cancelled") => "Operation cancelled",
 
         // —— CLI：进度与退出 ——
-        (Lang::ZhCn, "cli.progress") => {
-            "进度 {pct}%  {done}/{total}  {speed}/s  剩余 {eta}"
-        }
-        (Lang::EnUs, "cli.progress") => {
-            "Progress {pct}%  {done}/{total}  {speed}/s  ETA {eta}"
-        }
+        (Lang::ZhCn, "cli.progress") => "进度 {pct}%  {done}/{total}  {speed}/s  剩余 {eta}",
+        (Lang::EnUs, "cli.progress") => "Progress {pct}%  {done}/{total}  {speed}/s  ETA {eta}",
         (Lang::ZhCn, "cli.progress_final") => {
             "进度 {pct}%  {done}/{total}  {speed}/s  用时 {elapsed}s"
         }
@@ -89,9 +83,7 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         }
         (Lang::ZhCn, "cli.forced_exit") => "已强制退出",
         (Lang::EnUs, "cli.forced_exit") => "Force exited",
-        (Lang::ZhCn, "cli.cancel_signal") => {
-            "收到取消信号，正在清理…（再按一次 Ctrl+C 强制退出）"
-        }
+        (Lang::ZhCn, "cli.cancel_signal") => "收到取消信号，正在清理…（再按一次 Ctrl+C 强制退出）",
         (Lang::EnUs, "cli.cancel_signal") => {
             "Cancel received, cleaning up… (press Ctrl+C again to force quit)"
         }
@@ -114,7 +106,9 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         (Lang::ZhCn, "cli.err.unsupported_format") => "不支持的格式：{f}（可选 zip / 7z / zst）",
         (Lang::EnUs, "cli.err.unsupported_format") => "Unsupported format: {f} (zip / 7z / zst)",
         (Lang::ZhCn, "cli.err.volume_only_7z") => "分卷压缩仅支持 7z 格式（当前 {f}）",
-        (Lang::EnUs, "cli.err.volume_only_7z") => "Volumes are only supported for 7z (current: {f})",
+        (Lang::EnUs, "cli.err.volume_only_7z") => {
+            "Volumes are only supported for 7z (current: {f})"
+        }
         (Lang::ZhCn, "cli.err.compress_failed") => "压缩为 {f} 失败：{err}",
         (Lang::EnUs, "cli.err.compress_failed") => "Failed to compress as {f}: {err}",
         (Lang::ZhCn, "cli.err.compress_here_failed") => "压缩当前目录为 {f} 失败：{err}",
@@ -210,7 +204,9 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
             "No files in the clipboard: select files in Explorer, press Ctrl+C, then {hotkey}."
         }
         (Lang::ZhCn, "notify.generated_in_place") => "{name}（{kind}）已生成在原目录",
-        (Lang::EnUs, "notify.generated_in_place") => "{name} ({kind}) created in the original directory",
+        (Lang::EnUs, "notify.generated_in_place") => {
+            "{name} ({kind}) created in the original directory"
+        }
         (Lang::ZhCn, "notify.files_to") => "{n} 个文件 → {dest}",
         (Lang::EnUs, "notify.files_to") => "{n} file(s) → {dest}",
         (Lang::ZhCn, "notify.batch_result") => "{ok} 个成功，{failed} 个失败：{err}",
@@ -252,13 +248,17 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
             "Microsoft Office or WPS not found; high-fidelity preview unavailable"
         }
         (Lang::ZhCn, "fidelity.timeout") => "转换超时（3 分钟），可继续使用快速预览",
-        (Lang::EnUs, "fidelity.timeout") => "Conversion timed out (3 min); use the quick preview instead",
+        (Lang::EnUs, "fidelity.timeout") => {
+            "Conversion timed out (3 min); use the quick preview instead"
+        }
         (Lang::ZhCn, "fidelity.busy") => "此文件正在转换中，请稍候",
         (Lang::EnUs, "fidelity.busy") => "This file is already being converted; please wait",
         (Lang::ZhCn, "fidelity.unsupported") => "此格式（.{ext}）暂不支持高保真预览",
         (Lang::EnUs, "fidelity.unsupported") => "High-fidelity preview is not supported for .{ext}",
         (Lang::ZhCn, "fidelity.no_pdf") => "Office 未输出 PDF 文件，可能不兼容此文档",
-        (Lang::EnUs, "fidelity.no_pdf") => "Office did not produce a PDF; the document may be incompatible",
+        (Lang::EnUs, "fidelity.no_pdf") => {
+            "Office did not produce a PDF; the document may be incompatible"
+        }
         (Lang::ZhCn, "fidelity.convert_failed") => "Office 转换失败：{err}",
         (Lang::EnUs, "fidelity.convert_failed") => "Office conversion failed: {err}",
         (Lang::ZhCn, "fidelity.err.powershell") => "无法启动 PowerShell：{err}",

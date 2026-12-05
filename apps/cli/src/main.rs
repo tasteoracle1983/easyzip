@@ -11,8 +11,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use core_archive::{
-    ArchiveFormat, ByteProgress, CompressOptions, collect_files_excluding,
-    open_reader,
+    ArchiveFormat, ByteProgress, CompressOptions, collect_files_excluding, open_reader,
 };
 use core_clipboard::{ClipStaging, DEFAULT_MAX_AGE, DEFAULT_MAX_BYTES};
 
@@ -135,10 +134,7 @@ fn parse_format(s: &str) -> Result<ArchiveFormat> {
         "zip" => Ok(ArchiveFormat::Zip),
         "7z" => Ok(ArchiveFormat::SevenZ),
         "zst" | "zstd" => Ok(ArchiveFormat::Zstd),
-        other => anyhow::bail!(core_i18n::trf(
-            "cli.err.unsupported_format",
-            &[("f", other)]
-        )),
+        other => anyhow::bail!(core_i18n::trf("cli.err.unsupported_format", &[("f", other)])),
     }
 }
 
@@ -389,7 +385,11 @@ fn cmd_compress(
             "{}",
             core_i18n::trf(
                 "cli.created_volumes",
-                &[("dest", dest.display().to_string().as_str()), ("n", count.to_string().as_str()), ("size", volume.unwrap().as_str())]
+                &[
+                    ("dest", dest.display().to_string().as_str()),
+                    ("n", count.to_string().as_str()),
+                    ("size", volume.unwrap().as_str())
+                ]
             )
         );
     } else {
@@ -397,7 +397,10 @@ fn cmd_compress(
             "{}",
             core_i18n::trf(
                 "cli.created_entries",
-                &[("dest", dest.display().to_string().as_str()), ("n", files.len().to_string().as_str())]
+                &[
+                    ("dest", dest.display().to_string().as_str()),
+                    ("n", files.len().to_string().as_str())
+                ]
             )
         );
     }
@@ -415,7 +418,10 @@ fn cmd_compress_here(
 ) -> Result<()> {
     let dir = PathBuf::from(path);
     if !dir.is_dir() {
-        anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", dir.display().to_string().as_str())]));
+        anyhow::bail!(core_i18n::trf(
+            "cli.err.not_dir",
+            &[("p", dir.display().to_string().as_str())]
+        ));
     }
     let fmt = resolve_format(format, None)?;
     let name = dir
@@ -448,10 +454,7 @@ fn cmd_compress_here(
         &std::sync::atomic::AtomicBool::new(false),
     )?;
     render_progress(total, total, start, true);
-    println!(
-        "{}",
-        core_i18n::trf("cli.created", &[("dest", dest.display().to_string().as_str())])
-    );
+    println!("{}", core_i18n::trf("cli.created", &[("dest", dest.display().to_string().as_str())]));
     Ok(())
 }
 
@@ -499,10 +502,7 @@ fn cmd_extract(
         "{}",
         core_i18n::trf("cli.extract_done", &[("dest", dest.display().to_string().as_str())])
     );
-    println!(
-        "{}",
-        core_i18n::trf("cli.total_bytes", &[("size", human_bytes(total).as_str())])
-    );
+    println!("{}", core_i18n::trf("cli.total_bytes", &[("size", human_bytes(total).as_str())]));
     Ok(())
 }
 
@@ -562,10 +562,7 @@ fn cmd_copy_from(path: &str, entries: Vec<String>, password: Option<String>) -> 
 
 fn cmd_clip_info() -> Result<()> {
     let files = core_clipboard::read_files_from_clipboard()?;
-    println!(
-        "{}",
-        core_i18n::trf("cli.clip_count", &[("n", files.len().to_string().as_str())])
-    );
+    println!("{}", core_i18n::trf("cli.clip_count", &[("n", files.len().to_string().as_str())]));
     for f in &files {
         println!("  {}  exists={}", f.display(), f.exists());
     }
@@ -598,7 +595,10 @@ fn cmd_hash(paths: Vec<String>) -> Result<()> {
     for p in &paths {
         let path = PathBuf::from(p);
         if !path.is_file() {
-            anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", path.display().to_string().as_str())]));
+            anyhow::bail!(core_i18n::trf(
+                "cli.err.not_dir",
+                &[("p", path.display().to_string().as_str())]
+            ));
         }
         let mut file = std::io::BufReader::new(std::fs::File::open(&path)?);
         let mut hasher = sha2::Sha256::new();
@@ -657,7 +657,10 @@ fn main() -> Result<()> {
                     }
                 }
                 cmd.spawn().with_context(|| {
-                    core_i18n::trf("cli.err.launch_gui", &[("p", gui.display().to_string().as_str())])
+                    core_i18n::trf(
+                        "cli.err.launch_gui",
+                        &[("p", gui.display().to_string().as_str())],
+                    )
                 })?;
                 Ok(())
             } else {
@@ -670,7 +673,10 @@ fn main() -> Result<()> {
             core_context::register(&exe)?;
             println!(
                 "{}",
-                core_i18n::trf("cli.verbs_registered", &[("p", exe.display().to_string().as_str())])
+                core_i18n::trf(
+                    "cli.verbs_registered",
+                    &[("p", exe.display().to_string().as_str())]
+                )
             );
             Ok(())
         }
@@ -743,7 +749,10 @@ fn cmd_convert(
     let fmt = parse_format(format)?;
     let src = PathBuf::from(path);
     if !src.is_file() {
-        anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", src.display().to_string().as_str())]));
+        anyhow::bail!(core_i18n::trf(
+            "cli.err.not_dir",
+            &[("p", src.display().to_string().as_str())]
+        ));
     }
     // zst 目标固定 tar-in-zstd 布局，命名与 GUI 规则一致：a.zip → a.tar.zst
     let dest = if fmt.extension() == "zst" {
@@ -764,9 +773,6 @@ fn cmd_convert(
         None,
     )?;
 
-    println!(
-        "{}",
-        core_i18n::trf("cli.created", &[("dest", dest.display().to_string().as_str())])
-    );
+    println!("{}", core_i18n::trf("cli.created", &[("dest", dest.display().to_string().as_str())]));
     Ok(())
 }

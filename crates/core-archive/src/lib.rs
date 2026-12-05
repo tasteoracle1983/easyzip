@@ -16,8 +16,8 @@ mod sevenz_reader;
 mod sevenz_writer;
 mod split;
 mod tar_reader;
-mod zip_reader;
 mod zip_parallel;
+mod zip_reader;
 mod zip_writer;
 mod zstd_reader;
 mod zstd_writer;
@@ -160,7 +160,10 @@ pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
 /// `node_modules` 匹配任意层级的该目录（并整棵剪掉），
 /// `*.log` 匹配任意层级的 log 文件。`*` 不跨目录分隔符，
 /// 需要跨层用 `**`（如 `build/**/*.tmp`）。
-pub fn collect_files_excluding(inputs: &[PathBuf], patterns: &[String]) -> Result<Vec<PendingFile>> {
+pub fn collect_files_excluding(
+    inputs: &[PathBuf],
+    patterns: &[String],
+) -> Result<Vec<PendingFile>> {
     use walkdir::WalkDir;
 
     let glob_set = if patterns.is_empty() {
@@ -207,14 +210,17 @@ pub fn collect_files_excluding(inputs: &[PathBuf], patterns: &[String]) -> Resul
                 is_dir: true,
             });
             // filter_entry：命中的目录整棵剪掉，避免深挖 node_modules 之类的巨型目录
-            let walker = WalkDir::new(input).min_depth(1).follow_links(false).into_iter()
-                .filter_entry(|e| {
-                    let Some(gs) = &glob_set else { return true };
-                    let rel = Path::new(name).join(e.path().strip_prefix(input).unwrap_or(e.path()));
-                    let fname = e.file_name().to_string_lossy();
-                    !(gs.is_match(rel.to_string_lossy().replace('\\', "/").as_str())
-                        || gs.is_match(fname.as_ref()))
-                });
+            let walker =
+                WalkDir::new(input).min_depth(1).follow_links(false).into_iter().filter_entry(
+                    |e| {
+                        let Some(gs) = &glob_set else { return true };
+                        let rel =
+                            Path::new(name).join(e.path().strip_prefix(input).unwrap_or(e.path()));
+                        let fname = e.file_name().to_string_lossy();
+                        !(gs.is_match(rel.to_string_lossy().replace('\\', "/").as_str())
+                            || gs.is_match(fname.as_ref()))
+                    },
+                );
             for entry in walker {
                 let entry = match entry {
                     Ok(e) => e,
@@ -418,7 +424,8 @@ pub fn convert_archive(
         let extract_progress: ProgressFn = match progress.and_then(|p| p.extract.clone()) {
             Some(cb) => Box::new(move |done, t| cb(done, t)),
             None => Box::new(|_, _| {}),
-        };        reader.extract_all(&staging, Arc::clone(&cancel), extract_progress)?;
+        };
+        reader.extract_all(&staging, Arc::clone(&cancel), extract_progress)?;
 
         // 以 staging 的子项为收集根，避免把临时目录名写进归档条目
         let mut roots = Vec::new();
@@ -426,7 +433,13 @@ pub fn convert_archive(
             roots.push(e?.path());
         }
         let files = collect_files_excluding(&roots, excludes)?;
-        create_archive_from_files(dest, options, &files, progress.and_then(|p| p.write.clone()), &cancel)?;
+        create_archive_from_files(
+            dest,
+            options,
+            &files,
+            progress.and_then(|p| p.write.clone()),
+            &cancel,
+        )?;
         Ok(total)
     })();
     let _ = std::fs::remove_dir_all(&staging);

@@ -78,8 +78,7 @@ pub fn write_zip_parallel(
                     let name = f.rel.to_string_lossy().replace('\\', "/");
                     let src = File::open(&f.abs)
                         .with_context(|| format!("无法读取源文件：{}", f.abs.display()))?;
-                    let mut zw =
-                        ZipWriter::new(BufWriter::with_capacity(64 * 1024, tmp.reopen()?));
+                    let mut zw = ZipWriter::new(BufWriter::with_capacity(64 * 1024, tmp.reopen()?));
                     zw.start_file(name.clone(), opts)?;
                     let mut reader = CountingReader::new(
                         BufReader::with_capacity(64 * 1024, src),
@@ -100,9 +99,7 @@ pub fn write_zip_parallel(
                 Ok(Ok(())) => {}
                 Ok(Err(e)) if first_err.is_none() => first_err = Some(e),
                 Ok(Err(_)) => {}
-                Err(_) if first_err.is_none() => {
-                    first_err = Some(anyhow!("并行压缩线程崩溃"))
-                }
+                Err(_) if first_err.is_none() => first_err = Some(anyhow!("并行压缩线程崩溃")),
                 Err(_) => {}
             }
         }
@@ -126,9 +123,8 @@ pub fn write_zip_parallel(
             writer.add_directory(name, SimpleFileOptions::default())?;
         } else {
             let mut guard = file_slots[i].lock().unwrap();
-            let tmp = guard
-                .take()
-                .ok_or_else(|| anyhow!("并行压缩结果缺失：{}", f.rel.display()))?;
+            let tmp =
+                guard.take().ok_or_else(|| anyhow!("并行压缩结果缺失：{}", f.rel.display()))?;
             let file = tmp.reopen()?;
             let mut archive = ZipArchive::new(file)?;
             let zf = archive.by_index(0)?;
@@ -148,12 +144,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     fn zip_options() -> CompressOptions {
-        CompressOptions {
-            format: ArchiveFormat::Zip,
-            level: 6,
-            password: None,
-            volume_size: None,
-        }
+        CompressOptions { format: ArchiveFormat::Zip, level: 6, password: None, volume_size: None }
     }
 
     /// 6 个 1MB 可压缩文件 → 走并行路径 → 回环校验条目名与内容。
@@ -189,9 +180,7 @@ mod tests {
 
         let out = dir.path().join("extracted");
         std::fs::create_dir_all(&out).unwrap();
-        reader
-            .extract_all(&out, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {}))
-            .unwrap();
+        reader.extract_all(&out, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {})).unwrap();
         for i in 0..6 {
             let c = std::fs::read_to_string(out.join(format!("f{i}.txt"))).unwrap();
             assert_eq!(c, payload);
@@ -250,9 +239,7 @@ mod tests {
         // 嵌套内容回环
         let out = dir.path().join("x");
         std::fs::create_dir_all(&out).unwrap();
-        reader
-            .extract_all(&out, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {}))
-            .unwrap();
+        reader.extract_all(&out, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {})).unwrap();
         let c = std::fs::read_to_string(out.join("sub/deep/b.txt")).unwrap();
         assert_eq!(c, payload);
     }
