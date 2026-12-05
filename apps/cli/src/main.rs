@@ -11,13 +11,13 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use core_archive::{
-    ArchiveFormat, ByteProgress, CompressOptions, collect_files, create_writer_with_progress,
+    ArchiveFormat, ByteProgress, CompressOptions, collect_files_excluding, create_writer_with_progress,
     open_reader,
 };
 use core_clipboard::{ClipStaging, DEFAULT_MAX_AGE, DEFAULT_MAX_BYTES};
 
 #[derive(Parser)]
-#[command(name = "easyzip", version, about = "EasyZip - 高性能压缩工具")]
+#[command(name = "easyzip", version, about = "EasyZip - 高性能压缩工具 / Fast archiving tool")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -25,31 +25,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// GUI 模式（M2 接入 Tauri）
+    /// GUI 模式 / GUI mode
     Gui {
         #[arg(long)]
         open: Option<String>,
-        /// 右键"解压文件…"：启动 GUI 后弹出目录选择框解压
+        /// 右键"解压文件…"：启动 GUI 后弹出目录选择框解压 / Extract via GUI with folder picker
         #[arg(long)]
         extract: Option<String>,
-        /// 右键"添加到压缩文件…"：启动 GUI 并预填待压缩文件
+        /// 右键"添加到压缩文件…"：启动 GUI 并预填待压缩文件 / Compress via GUI with preselected files
         #[arg(long, num_args = 1..)]
         compress: Vec<String>,
     },
-    /// CLI 模式：供右键菜单调用
+    /// CLI 模式：供右键菜单调用 / CLI mode for context menu
     Cli {
         #[command(subcommand)]
         sub: CliSub,
     },
-    /// 注册右键菜单（HKCU，无需管理员）
+    /// 注册右键菜单（HKCU，无需管理员）/ Register context menu (HKCU, no admin)
     RegisterContextMenu,
-    /// 卸载右键菜单
+    /// 卸载右键菜单 / Unregister context menu
     UnregisterContextMenu,
 }
 
 #[derive(Subcommand)]
 enum CliSub {
-    /// 压缩多个文件/目录到单个归档（%* 多选）
+    /// 压缩多个文件/目录到单个归档（%* 多选）/ Compress files or directories into one archive
     Compress {
         #[arg(required = true)]
         paths: Vec<String>,
@@ -62,36 +62,43 @@ enum CliSub {
         level: i64,
         #[arg(long)]
         output: Option<String>,
-        /// 分卷大小（仅 7z）：如 100m、1g、500k 或字节数
+        /// 分卷大小（仅 7z）：如 100m、1g、500k 或字节数 / Volume size (7z only), e.g. 100m
         #[arg(long)]
         volume: Option<String>,
+        /// 排除 glob 模式（可多次）：如 --exclude node_modules --exclude "*.log"
+        /// Exclude glob patterns (repeatable)
+        #[arg(long = "exclude")]
+        excludes: Vec<String>,
     },
-    /// 压缩指定目录为 <目录名>.zip（空白处右键）
+    /// 压缩指定目录为 <目录名>.zip（空白处右键）/ Compress a directory to <name>.zip
     CompressHere {
         path: String,
         #[arg(long)]
         format: Option<String>,
         #[arg(long)]
         password: Option<String>,
+        /// 排除 glob 模式（可多次）/ Exclude glob patterns (repeatable)
+        #[arg(long = "exclude")]
+        excludes: Vec<String>,
     },
-    /// 解压归档
+    /// 解压归档 / Extract an archive
     Extract {
         path: String,
         #[arg(long)]
         dest: Option<String>,
-        /// 解压到归档所在文件夹（右键"解压到当前文件夹"）
+        /// 解压到归档所在文件夹（右键"解压到当前文件夹"）/ Extract into the archive's folder
         #[arg(long)]
         here: bool,
         #[arg(long)]
         password: Option<String>,
     },
-    /// 列出归档条目（7Z 加密头需要 --password 才能列出）
+    /// 列出归档条目 / List archive entries
     List {
         path: String,
         #[arg(long)]
         password: Option<String>,
     },
-    /// 从归档复制条目的真实文件到剪贴板（一期方案 A：暂存后 CF_HDROP）
+    /// 从归档复制条目的真实文件到剪贴板 / Copy entries as real files to the clipboard
     CopyFrom {
         path: String,
         #[arg(required = true)]
@@ -99,9 +106,27 @@ enum CliSub {
         #[arg(long)]
         password: Option<String>,
     },
-    /// 清理过期的剪贴板暂存文件
+    /// 计算文件 SHA-256 / Compute file SHA-256
+    Hash {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// 归档格式转换 / Convert archive to another format
+    Convert {
+        /// 源归档 / Source archive
+        path: String,
+        /// 目标格式：zip / 7z / zst
+        #[arg(long)]
+        format: String,
+        #[arg(long)]
+        password: Option<String>,
+        /// 排除 glob 模式（可多次）/ Exclude glob patterns (repeatable)
+        #[arg(long = "exclude")]
+        excludes: Vec<String>,
+    },
+    /// 清理过期的剪贴板暂存文件 / Clean expired clipboard staging files
     CleanClip,
-    /// 诊断：打印剪贴板当前的文件列表
+    /// 诊断：打印剪贴板当前的文件列表 / Print files currently in the clipboard
     ClipInfo,
 }
 
@@ -109,7 +134,11 @@ fn parse_format(s: &str) -> Result<ArchiveFormat> {
     match s {
         "zip" => Ok(ArchiveFormat::Zip),
         "7z" => Ok(ArchiveFormat::SevenZ),
-        other => anyhow::bail!("不支持的格式：{other}（可选 zip / 7z）"),
+        "zst" | "zstd" => Ok(ArchiveFormat::Zstd),
+        other => anyhow::bail!(core_i18n::trf(
+            "cli.err.unsupported_format",
+            &[("f", other)]
+        )),
     }
 }
 
@@ -120,9 +149,13 @@ fn resolve_format(format: Option<&str>, output: Option<&str>) -> Result<ArchiveF
     }
     if let Some(out) = output
         && let Some(ext) = Path::new(out).extension().and_then(|e| e.to_str())
-        && ext.eq_ignore_ascii_case("7z")
     {
-        return Ok(ArchiveFormat::SevenZ);
+        if ext.eq_ignore_ascii_case("7z") {
+            return Ok(ArchiveFormat::SevenZ);
+        }
+        if ext.eq_ignore_ascii_case("zst") {
+            return Ok(ArchiveFormat::Zstd);
+        }
     }
     Ok(ArchiveFormat::Zip)
 }
@@ -153,18 +186,31 @@ fn render_progress(done: u64, total: u64, start: Instant, final_line: bool) {
 
     if final_line {
         eprintln!(
-            "进度 {pct:5.1}%  {}/{}  {}/s  用时 {:.1}s",
-            human_bytes(done),
-            human_bytes(total),
-            human_bytes(speed as u64),
-            elapsed
+            "{}",
+            core_i18n::trf(
+                "cli.progress_final",
+                &[
+                    ("pct", format!("{pct:5.1}").as_str()),
+                    ("done", human_bytes(done).as_str()),
+                    ("total", human_bytes(total).as_str()),
+                    ("speed", human_bytes(speed as u64).as_str()),
+                    ("elapsed", format!("{elapsed:.1}").as_str()),
+                ]
+            )
         );
     } else {
         eprint!(
-            "\r进度 {pct:5.1}%  {}/{}  {}/s  剩余 {eta}      ",
-            human_bytes(done),
-            human_bytes(total),
-            human_bytes(speed as u64)
+            "\r{}      ",
+            core_i18n::trf(
+                "cli.progress",
+                &[
+                    ("pct", format!("{pct:5.1}").as_str()),
+                    ("done", human_bytes(done).as_str()),
+                    ("total", human_bytes(total).as_str()),
+                    ("speed", human_bytes(speed as u64).as_str()),
+                    ("eta", eta.as_str()),
+                ]
+            )
         );
     }
 }
@@ -207,10 +253,10 @@ fn make_byte_progress(throttle: Arc<Throttle>, total: u64, start: Instant) -> By
 fn install_cancel_handler(flag: Arc<AtomicBool>) {
     let _ = ctrlc::set_handler(move || {
         if flag.swap(true, Ordering::SeqCst) {
-            eprintln!("\n已强制退出");
+            eprintln!("\n{}", core_i18n::tr("cli.forced_exit"));
             std::process::exit(130);
         }
-        eprintln!("\n收到取消信号，正在清理…（再按一次 Ctrl+C 强制退出）");
+        eprintln!("\n{}", core_i18n::tr("cli.cancel_signal"));
     });
 }
 
@@ -243,7 +289,8 @@ fn menu_error_box(msg: &str) {
         fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
     }
     let text: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
-    let cap: Vec<u16> = "EasyZip 压缩失败".encode_utf16().chain(std::iter::once(0)).collect();
+    let cap: Vec<u16> =
+        core_i18n::tr("cli.msgbox.title").encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         MessageBoxW(0, text.as_ptr(), cap.as_ptr(), 0x10);
     }
@@ -271,6 +318,7 @@ fn cmd_compress(
     level: i64,
     output: Option<String>,
     volume: Option<String>,
+    excludes: &[String],
 ) -> Result<()> {
     menu_log(&format!(
         "compress start paths={} format={:?} output={:?} volume={:?}",
@@ -285,12 +333,12 @@ fn cmd_compress(
         None => None,
     };
     if volume_size.is_some() && fmt != ArchiveFormat::SevenZ {
-        anyhow::bail!("分卷压缩仅支持 7z 格式（当前 {}）", fmt.extension());
+        anyhow::bail!(core_i18n::trf("cli.err.volume_only_7z", &[("f", fmt.extension())]));
     }
     let inputs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-    let files = collect_files(&inputs)?;
+    let files = collect_files_excluding(&inputs, excludes)?;
     if files.is_empty() {
-        anyhow::bail!("没有可压缩的文件");
+        anyhow::bail!(core_i18n::tr("cli.err.no_files"));
     }
     let total: u64 = files.iter().map(|f| f.size).sum();
 
@@ -340,9 +388,21 @@ fn cmd_compress(
                     .count()
             })
             .unwrap_or(0);
-        println!("已创建：{} 共 {count} 卷（每卷 {}）", dest.display(), volume.unwrap());
+        println!(
+            "{}",
+            core_i18n::trf(
+                "cli.created_volumes",
+                &[("dest", dest.display().to_string().as_str()), ("n", count.to_string().as_str()), ("size", volume.unwrap().as_str())]
+            )
+        );
     } else {
-        println!("已创建：{}（{} 个条目）", dest.display(), files.len());
+        println!(
+            "{}",
+            core_i18n::trf(
+                "cli.created_entries",
+                &[("dest", dest.display().to_string().as_str()), ("n", files.len().to_string().as_str())]
+            )
+        );
     }
     menu_log(&format!("  OK entries={} dest={}", files.len(), dest.display()));
     // 右键菜单无窗口，主动打开资源管理器并选中产物，让用户看到结果
@@ -350,23 +410,33 @@ fn cmd_compress(
     Ok(())
 }
 
-fn cmd_compress_here(path: &str, format: Option<&str>, password: Option<String>) -> Result<()> {
+fn cmd_compress_here(
+    path: &str,
+    format: Option<&str>,
+    password: Option<String>,
+    excludes: &[String],
+) -> Result<()> {
     let dir = PathBuf::from(path);
     if !dir.is_dir() {
-        anyhow::bail!("不是有效目录：{}", dir.display());
+        anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", dir.display().to_string().as_str())]));
     }
     let fmt = resolve_format(format, None)?;
     let name = dir
         .file_name()
-        .with_context(|| format!("无法取得目录名：{}", dir.display()))?
+        .with_context(|| {
+            core_i18n::trf("cli.err.no_dir_name", &[("p", dir.display().to_string().as_str())])
+        })?
         .to_string_lossy()
         .to_string();
     let dest =
         dir.parent().unwrap_or_else(|| Path::new(".")).join(format!("{name}.{}", fmt.extension()));
 
-    let files = collect_files(std::slice::from_ref(&dir))?;
+    let files = collect_files_excluding(std::slice::from_ref(&dir), excludes)?;
     if files.is_empty() {
-        anyhow::bail!("目录中没有可压缩的内容：{}", dir.display());
+        anyhow::bail!(core_i18n::trf(
+            "cli.err.dir_empty",
+            &[("p", dir.display().to_string().as_str())]
+        ));
     }
     let total: u64 = files.iter().map(|f| f.size).sum();
     let options = CompressOptions { format: fmt, level: 6, password, volume_size: None };
@@ -383,7 +453,10 @@ fn cmd_compress_here(path: &str, format: Option<&str>, password: Option<String>)
     }
     writer.finish()?;
     render_progress(total, total, start, true);
-    println!("已创建：{}", dest.display());
+    println!(
+        "{}",
+        core_i18n::trf("cli.created", &[("dest", dest.display().to_string().as_str())])
+    );
     Ok(())
 }
 
@@ -427,8 +500,14 @@ fn cmd_extract(
         }),
     )?;
 
-    println!("解压完成：{}", dest.display());
-    println!("总字节：{}", human_bytes(total));
+    println!(
+        "{}",
+        core_i18n::trf("cli.extract_done", &[("dest", dest.display().to_string().as_str())])
+    );
+    println!(
+        "{}",
+        core_i18n::trf("cli.total_bytes", &[("size", human_bytes(total).as_str())])
+    );
     Ok(())
 }
 
@@ -444,7 +523,13 @@ fn cmd_list(path: &str, password: Option<String>) -> Result<()> {
             entry.relative_path.display()
         );
     }
-    println!("---\n{} 个条目，共 {}", entries.len(), human_bytes(total));
+    println!(
+        "{}",
+        core_i18n::trf(
+            "cli.list_footer",
+            &[("n", entries.len().to_string().as_str()), ("size", human_bytes(total).as_str())]
+        )
+    );
     Ok(())
 }
 
@@ -460,20 +545,32 @@ fn cmd_copy_from(path: &str, entries: Vec<String>, password: Option<String>) -> 
     let staged = staging.stage(&archive, &rels, password.as_deref())?;
     core_clipboard::copy_files_to_clipboard(&staged)?;
 
-    println!("已复制 {} 个文件到剪贴板", staged.len());
-    println!("暂存目录：{}", staging.root().display());
+    println!(
+        "{}",
+        core_i18n::trf("cli.copied_clipboard", &[("n", staged.len().to_string().as_str())])
+    );
+    println!(
+        "{}",
+        core_i18n::trf("cli.staging_dir", &[("p", staging.root().display().to_string().as_str())])
+    );
     for p in staged.iter().take(5) {
         println!("  {}", p.display());
     }
     if staged.len() > 5 {
-        println!("  … 其余 {} 个", staged.len() - 5);
+        println!(
+            "  {}",
+            core_i18n::trf("cli.more_files", &[("n", (staged.len() - 5).to_string().as_str())])
+        );
     }
     Ok(())
 }
 
 fn cmd_clip_info() -> Result<()> {
     let files = core_clipboard::read_files_from_clipboard()?;
-    println!("剪贴板文件数：{}", files.len());
+    println!(
+        "{}",
+        core_i18n::trf("cli.clip_count", &[("n", files.len().to_string().as_str())])
+    );
     for f in &files {
         println!("  {}  exists={}", f.display(), f.exists());
     }
@@ -486,14 +583,53 @@ fn cmd_clean_clip() -> Result<()> {
     let removed = staging.cleanup_older_than(DEFAULT_MAX_AGE)?;
     let after = staging.total_size();
     println!(
-        "清理完成：删除 {removed} 个过期暂存，占用 {} → {}",
-        human_bytes(before),
-        human_bytes(after)
+        "{}",
+        core_i18n::trf(
+            "cli.clean_done",
+            &[
+                ("n", removed.to_string().as_str()),
+                ("a", human_bytes(before).as_str()),
+                ("b", human_bytes(after).as_str()),
+            ]
+        )
     );
     Ok(())
 }
 
+/// 计算文件 SHA-256，输出 `<hash>  <path>`（与 sha256sum 格式兼容）。
+fn cmd_hash(paths: Vec<String>) -> Result<()> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    for p in &paths {
+        let path = PathBuf::from(p);
+        if !path.is_file() {
+            anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", path.display().to_string().as_str())]));
+        }
+        let mut file = std::io::BufReader::new(std::fs::File::open(&path)?);
+        let mut hasher = sha2::Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let digest = hasher.finalize();
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        println!("{hex}  {}", path.display());
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    // 语言：EASYZIP_LANG 显式指定 > 系统 locale
+    if let Ok(l) = std::env::var("EASYZIP_LANG") {
+        core_i18n::set_lang(Some(core_i18n::Lang::from_code(&l)));
+    } else {
+        core_i18n::set_lang(None);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
@@ -525,45 +661,62 @@ fn main() -> Result<()> {
                         cmd.arg(path);
                     }
                 }
-                cmd.spawn().with_context(|| format!("无法启动 {}", gui.display()))?;
+                cmd.spawn().with_context(|| {
+                    core_i18n::trf("cli.err.launch_gui", &[("p", gui.display().to_string().as_str())])
+                })?;
                 Ok(())
             } else {
-                println!(
-                    "未找到 EasyZip GUI（easyzip-gui.exe 或 EasyZip.exe）。请先构建：cargo build --release -p easyzip-gui --features custom-protocol"
-                );
+                println!("{}", core_i18n::tr("cli.gui_not_found"));
                 Ok(())
             }
         }
         Cmd::RegisterContextMenu => {
             let exe = std::env::current_exe()?;
             core_context::register(&exe)?;
-            println!("右键菜单已注册：{}", exe.display());
+            println!(
+                "{}",
+                core_i18n::trf("cli.verbs_registered", &[("p", exe.display().to_string().as_str())])
+            );
             Ok(())
         }
         Cmd::UnregisterContextMenu => {
             core_context::unregister()?;
-            println!("右键菜单已移除");
+            println!("{}", core_i18n::tr("cli.verbs_removed"));
             Ok(())
         }
         Cmd::Cli { sub } => match sub {
-            CliSub::Compress { paths, format, password, level, output, volume } => {
+            CliSub::Compress { paths, format, password, level, output, volume, excludes } => {
                 let fmt = format.clone().unwrap_or_else(|| "zip".to_string());
-                match cmd_compress(paths, format.as_deref(), password, level, output, volume) {
+                match cmd_compress(
+                    paths,
+                    format.as_deref(),
+                    password,
+                    level,
+                    output,
+                    volume,
+                    &excludes,
+                ) {
                     Ok(()) => Ok(()),
                     Err(e) => {
-                        let msg = format!("压缩为 {} 失败：{}", fmt, e);
+                        let msg = core_i18n::trf(
+                            "cli.err.compress_failed",
+                            &[("f", fmt.as_str()), ("err", e.to_string().as_str())],
+                        );
                         menu_log(&format!("  ERROR {msg}"));
                         menu_error_box(&msg);
                         Err(e)
                     }
                 }
             }
-            CliSub::CompressHere { path, format, password } => {
+            CliSub::CompressHere { path, format, password, excludes } => {
                 let fmt = format.clone().unwrap_or_else(|| "zip".to_string());
-                match cmd_compress_here(&path, format.as_deref(), password) {
+                match cmd_compress_here(&path, format.as_deref(), password, &excludes) {
                     Ok(()) => Ok(()),
                     Err(e) => {
-                        let msg = format!("压缩当前目录为 {} 失败：{}", fmt, e);
+                        let msg = core_i18n::trf(
+                            "cli.err.compress_here_failed",
+                            &[("f", fmt.as_str()), ("err", e.to_string().as_str())],
+                        );
                         menu_log(&format!("  ERROR {msg}"));
                         menu_error_box(&msg);
                         Err(e)
@@ -575,8 +728,44 @@ fn main() -> Result<()> {
             }
             CliSub::List { path, password } => cmd_list(&path, password),
             CliSub::CopyFrom { path, entries, password } => cmd_copy_from(&path, entries, password),
+            CliSub::Hash { paths } => cmd_hash(paths),
+            CliSub::Convert { path, format, password, excludes } => {
+                cmd_convert(&path, &format, password, &excludes)
+            }
             CliSub::CleanClip => cmd_clean_clip(),
             CliSub::ClipInfo => cmd_clip_info(),
         },
     }
+}
+
+/// 归档格式转换：核心层 convert_archive（临时目录展开 → 重收集 → 写入）。
+fn cmd_convert(
+    path: &str,
+    format: &str,
+    password: Option<String>,
+    excludes: &[String],
+) -> Result<()> {
+    let fmt = parse_format(format)?;
+    let src = PathBuf::from(path);
+    if !src.is_file() {
+        anyhow::bail!(core_i18n::trf("cli.err.not_dir", &[("p", src.display().to_string().as_str())]));
+    }
+    let dest = src.with_extension(fmt.extension());
+    if dest == src {
+        anyhow::bail!(core_i18n::trf("cli.err.unsupported_format", &[("f", fmt.extension())]));
+    }
+
+    let _total = core_archive::convert_archive(
+        &src,
+        &dest,
+        &CompressOptions { format: fmt, level: 6, password: None, volume_size: None },
+        password.as_deref(),
+        excludes,
+    )?;
+
+    println!(
+        "{}",
+        core_i18n::trf("cli.created", &[("dest", dest.display().to_string().as_str())])
+    );
+    Ok(())
 }

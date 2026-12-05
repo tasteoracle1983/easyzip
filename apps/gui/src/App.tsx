@@ -42,7 +42,7 @@ const NAV: { key: View; icon: string }[] = [
 ];
 
 function isArchivePath(p: string) {
-  return /\.(zip|7z|rar|tar|tgz|tbz2|tbz|txz|tzst|tar\.gz|tar\.bz2|tar\.xz|tar\.zst)$/i.test(p)
+  return /\.(zip|7z|rar|tar|tgz|tbz2|tbz|txz|tzst|zst|tar\.gz|tar\.bz2|tar\.xz|tar\.zst)$/i.test(p)
     || /\.7z\.\d{3}$/i.test(p); // 7z 分卷
 }
 
@@ -70,6 +70,9 @@ export default function App() {
   const [format, setFormat] = useState<ArchiveFormat>("zip");
   /// 分卷大小（MB/GB 数值），0 = 不分卷；仅 7Z 生效
   const [volume, setVolume] = useState(0);
+  /// 排除规则：预设 chips + 自定义输入
+  const [excludeChips, setExcludeChips] = useState<Set<string>>(new Set());
+  const [excludeInput, setExcludeInput] = useState("");
   const [dragging, setDragging] = useState(false);
 
   // 常驻设置：拉取 + 监听变更（设置页切换后同步）
@@ -107,6 +110,14 @@ export default function App() {
     setLangPref(next);
     setLangState(next);
   }
+
+  // 打开压缩向导时重置排除规则
+  useEffect(() => {
+    if (compressTargets !== null) {
+      setExcludeChips(new Set());
+      setExcludeInput("");
+    }
+  }, [compressTargets]);
 
   const notify = useCallback((msg: string, kind: "ok" | "err" = "ok") => {
     setToast({ msg, kind });
@@ -303,7 +314,7 @@ export default function App() {
       filters: [
         {
           name: t("file.filterArchives"),
-          extensions: ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "001"],
+          extensions: ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "zst", "001"],
         },
       ],
     });
@@ -319,15 +330,23 @@ export default function App() {
   }
 
   async function pickOutput(fmt: ArchiveFormat = format) {
+    // zst：单文件 → 裸帧 .zst；多个/目录 → tar-in-zstd .tar.zst
+    const zstExt =
+      compressTargets?.length === 1 && /\.[^./\\]+$/.test(baseName(compressTargets[0]))
+        ? "zst"
+        : "tar.zst";
+    const ext = fmt === "zst" ? zstExt : fmt;
     const suggested = compressTargets?.[0]
-      ? `${baseName(compressTargets[0])}.${fmt}`
-      : `archive.${fmt}`;
+      ? `${baseName(compressTargets[0])}.${ext}`
+      : `archive.${ext}`;
     const dest = await saveDialog({
       defaultPath: suggested,
       filters:
         fmt === "7z"
           ? [{ name: "7Z", extensions: ["7z"] }]
-          : [{ name: "ZIP", extensions: ["zip"] }],
+          : fmt === "zst"
+            ? [{ name: "Zstandard", extensions: ["zst"] }]
+            : [{ name: "ZIP", extensions: ["zip"] }],
     });
     if (typeof dest === "string") setOutput(dest);
   }
@@ -337,6 +356,15 @@ export default function App() {
     // 输出扩展名必须与格式一致，换了格式就重新选
     if (output && !output.toLowerCase().endsWith(`.${fmt}`)) setOutput("");
   }
+
+  const EXCLUDE_PRESETS = ["node_modules", ".git", "*.log", "dist"];
+  const excludes = [
+    ...EXCLUDE_PRESETS.filter((p) => excludeChips.has(p)),
+    ...excludeInput
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ];
 
   async function submitCompress() {
     if (!compressTargets || compressTargets.length === 0) return;
@@ -352,6 +380,7 @@ export default function App() {
         level,
         format,
         volumeSize: format === "7z" && volume > 0 ? volume * 1024 * 1024 : null,
+        excludes: excludes.length > 0 ? excludes : null,
       });
       setCompressTargets(null);
       setPassword("");
@@ -550,6 +579,7 @@ export default function App() {
           (archive ? (
             <Browse
               archive={archive}
+              password={archivePassword}
               onExtract={(entries) => handleExtract(entries)}
               onCopy={(entries) => void copyEntries(entries)}
               onAddFiles={(paths, prefix) => void addFilesToArchive(paths, prefix)}
@@ -628,18 +658,22 @@ export default function App() {
 
         <Field label={t("compress.format")}>
           <div className="flex gap-2">
-            {(["zip", "7z"] as ArchiveFormat[]).map((f) => (
+            {(["zip", "7z", "zst"] as ArchiveFormat[]).map((f) => (
               <Button
                 key={f}
                 size="sm"
                 variant={format === f ? "primary" : "ghost"}
                 onClick={() => chooseFormat(f)}
               >
-                {f.toUpperCase()}
+                {f === "zst" ? "ZSTD" : f.toUpperCase()}
               </Button>
             ))}
             <span className="self-center text-[11.5px] text-faint">
-              {format === "7z" ? t("compress.format.7z") : t("compress.format.zip")}
+              {format === "7z"
+                ? t("compress.format.7z")
+                : format === "zst"
+                  ? t("compress.format.zst")
+                  : t("compress.format.zip")}
             </span>
           </div>
         </Field>
@@ -660,6 +694,37 @@ export default function App() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder={t("compress.passwordPlaceholder")}
+          />
+        </Field>
+
+        <Field label={t("compress.exclude")}>
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {EXCLUDE_PRESETS.map((p) => (
+              <Button
+                key={p}
+                size="sm"
+                variant={excludeChips.has(p) ? "primary" : "ghost"}
+                onClick={() =>
+                  setExcludeChips((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(p)) {
+                      next.delete(p);
+                    } else {
+                      next.add(p);
+                    }
+                    return next;
+                  })
+                }
+              >
+                {p}
+              </Button>
+            ))}
+          </div>
+          <input
+            className={inputCls}
+            value={excludeInput}
+            onChange={(e) => setExcludeInput(e.target.value)}
+            placeholder={t("compress.excludePlaceholder")}
           />
         </Field>
 

@@ -427,6 +427,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "serde_core",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -747,6 +757,7 @@ dependencies = [
  "core-security",
  "encoding_rs",
  "flate2",
+ "globset",
  "serde",
  "sevenz-rust2",
  "tar",
@@ -774,6 +785,7 @@ name = "core-context"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "core-i18n",
  "winreg",
 ]
 
@@ -820,6 +832,9 @@ dependencies = [
 [[package]]
 name = "core-i18n"
 version = "0.3.0"
+dependencies = [
+ "sys-locale",
+]
 
 [[package]]
 name = "core-security"
@@ -1221,7 +1236,9 @@ dependencies = [
  "core-archive",
  "core-clipboard",
  "core-context",
+ "core-i18n",
  "ctrlc",
+ "sha2 0.11.2",
  "tracing",
  "tracing-subscriber",
 ]
@@ -1233,8 +1250,10 @@ dependencies = [
  "anyhow",
  "core-archive",
  "core-clipboard",
+ "core-i18n",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -1785,6 +1804,19 @@ dependencies = [
  "windows-sys 0.59.0",
  "x11rb",
  "xkeysym",
+]
+
+[[package]]
+name = "globset"
+version = "0.4.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
+dependencies = [
+ "aho-corasick",
+ "bstr",
+ "log",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -4255,6 +4287,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

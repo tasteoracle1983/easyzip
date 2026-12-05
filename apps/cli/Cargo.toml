@@ -17,4 +17,6 @@ tracing-subscriber.workspace = true
 core-archive = { path = "../../crates/core-archive" }
 core-context = { path = "../../crates/core-context" }
 core-clipboard = { path = "../../crates/core-clipboard" }
+core-i18n = { path = "../../crates/core-i18n" }
 ctrlc = "3"
+sha2 = "0.11"

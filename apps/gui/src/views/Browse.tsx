@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { ArchiveView, Entry } from "../api";
-import { baseName, humanSize } from "../api";
+import { api, baseName, friendlyError, humanSize } from "../api";
 import { t } from "../i18n";
 import { Button, Icon, inputCls, Modal } from "../ui";
 
@@ -121,6 +121,7 @@ function ToolButton({
 
 export default function Browse({
   archive,
+  password,
   onExtract,
   onCopy,
   onAddFiles,
@@ -131,6 +132,8 @@ export default function Browse({
   onClose,
 }: {
   archive: ArchiveView;
+  /** 打开归档所用的密码（null = 无密码），转换/校验等操作复用 */
+  password?: string | null;
   onExtract: (entries: string[]) => void;
   onCopy: (entries: string[]) => void;
   onAddFiles: (paths: string[], prefix: string) => void;
@@ -146,6 +149,16 @@ export default function Browse({
   const [currentDir, setCurrentDir] = useState(""); // 当前浏览目录，"" = 归档根
   const [menu, setMenu] = useState<ContextMenu>(null);
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
+  // 格式互转
+  const [convertOpen, setConvertOpen] = useState(false);
+  const [convertBusy, setConvertBusy] = useState(false);
+  const [convertErr, setConvertErr] = useState("");
+  const [convertResult, setConvertResult] = useState<{ dest: string; size: number } | null>(null);
+  // SHA-256 校验
+  const [hashOpen, setHashOpen] = useState(false);
+  const [hashBusy, setHashBusy] = useState(false);
+  const [hashValue, setHashValue] = useState<string | null>(null);
+  const [hashErr, setHashErr] = useState("");
   // RAR 为只读格式（版权限制）：隐藏添加/删除入口
   const readOnly = /\.rar$/i.test(archive.name);
   const [draggingOver, setDraggingOver] = useState(false);
@@ -525,6 +538,35 @@ export default function Browse({
     setConfirmDelete(null);
   }
 
+  /// 格式互转：调后端 convert_archive（临时展开 → 重收集 → 写入）
+  async function doConvert(fmt: "zip" | "7z" | "zst") {
+    setConvertBusy(true);
+    setConvertErr("");
+    setConvertResult(null);
+    try {
+      const r = await api.convertArchive(archive.path, fmt, password);
+      setConvertResult(r);
+    } catch (e) {
+      setConvertErr(friendlyError(e));
+    } finally {
+      setConvertBusy(false);
+    }
+  }
+
+  /// SHA-256 校验当前归档
+  async function runHash() {
+    setHashBusy(true);
+    setHashErr("");
+    setHashValue(null);
+    try {
+      setHashValue(await api.archiveSha256(archive.path));
+    } catch (e) {
+      setHashErr(friendlyError(e));
+    } finally {
+      setHashBusy(false);
+    }
+  }
+
   return (
     <div
       className="animate-view flex h-full w-full flex-col"
@@ -587,6 +629,26 @@ export default function Browse({
             shortcut="Del"
             disabled={readOnly || selected.size === 0}
             onClick={() => setConfirmDelete([...selected])}
+          />
+          <ToolButton
+            icon="repeat"
+            label={t("browse.toolbarConvert")}
+            title={t("browse.convert")}
+            disabled={readOnly || convertBusy}
+            onClick={() => {
+              setConvertErr("");
+              setConvertResult(null);
+              setConvertOpen(true);
+            }}
+          />
+          <ToolButton
+            icon="hash"
+            label={t("browse.toolbarHash")}
+            title={t("browse.sha256")}
+            onClick={() => {
+              setHashOpen(true);
+              void runHash();
+            }}
           />
           <span className="mx-1.5 h-5 w-px shrink-0 bg-[var(--border-strong)]" />
           <ToolButton
@@ -852,6 +914,82 @@ export default function Browse({
           <Button size="sm" onClick={() => setConfirmDelete(null)}>{t("common.cancel")}</Button>
           <Button size="sm" variant="danger" onClick={confirmDeleteSelected}>
             {t("browse.delete")}
+          </Button>
+        </div>
+      </Modal>
+
+      {/* 格式互转 */}
+      <Modal
+        open={convertOpen}
+        title={t("browse.convert")}
+        onClose={() => !convertBusy && setConvertOpen(false)}
+      >
+        {convertResult ? (
+          <>
+            <p className="mb-2 text-[13px] text-ink">{t("browse.convertDone")}</p>
+            <p className="mb-1 break-all rounded-lg bg-[var(--surface-2)] px-3 py-2 text-[12px] text-muted">
+              {convertResult.dest}
+            </p>
+            <p className="mb-4 text-[11.5px] text-faint">
+              {t("browse.uncompressed", { size: humanSize(convertResult.size) })}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => void api.reveal(convertResult.dest)}>
+                {t("browse.reveal")}
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setConvertOpen(false)}>
+                {t("common.ok")}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mb-3 text-[13px] text-ink">{t("browse.convertAsk")}</p>
+            <div className="mb-3 flex flex-wrap gap-2">
+              {(["zip", "7z", "zst"] as const).map((f) => (
+                <Button
+                  key={f}
+                  size="sm"
+                  variant="default"
+                  disabled={convertBusy}
+                  onClick={() => void doConvert(f)}
+                >
+                  {f === "zst" ? "ZSTD (.tar.zst)" : f.toUpperCase()}
+                </Button>
+              ))}
+            </div>
+            {convertBusy && <p className="mb-2 text-[12.5px] text-muted">{t("browse.convertRunning")}</p>}
+            {convertErr && <p className="mb-2 text-[12.5px] text-[var(--danger)]">{convertErr}</p>}
+            <div className="flex justify-end">
+              <Button size="sm" variant="ghost" disabled={convertBusy} onClick={() => setConvertOpen(false)}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          </>
+        )}
+      </Modal>
+
+      {/* SHA-256 校验 */}
+      <Modal
+        open={hashOpen}
+        title={t("browse.sha256")}
+        onClose={() => setHashOpen(false)}
+      >
+        {hashBusy && <p className="mb-2 text-[12.5px] text-muted">{t("browse.hashRunning")}</p>}
+        {hashErr && <p className="mb-2 text-[12.5px] text-[var(--danger)]">{hashErr}</p>}
+        {hashValue && (
+          <p className="mb-3 break-all rounded-lg bg-[var(--surface-2)] px-3 py-2 font-mono text-[11.5px] text-ink">
+            {hashValue}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          {hashValue && (
+            <Button size="sm" variant="primary" onClick={() => void navigator.clipboard.writeText(hashValue)}>
+              {t("browse.copyHash")}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => setHashOpen(false)}>
+            {t("common.close")}
           </Button>
         </div>
       </Modal>

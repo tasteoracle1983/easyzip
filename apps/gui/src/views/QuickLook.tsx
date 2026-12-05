@@ -557,6 +557,30 @@ export default function QuickLook({
         </div>
       );
     }
+    if (data.kind === "video" && data.data_url) {
+      return (
+        <div className="flex h-full w-full items-center justify-center p-6">
+          <video
+            src={data.data_url}
+            controls
+            autoPlay
+            className="max-h-full max-w-full"
+            style={{ transform: `scale(${zoom})` }}
+          />
+        </div>
+      );
+    }
+    if (data.kind === "audio" && data.data_url) {
+      return (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-6">
+          <div className="flex h-24 w-24 items-center justify-center rounded-full bg-[var(--surface-2)] text-[30px]">
+            ♪
+          </div>
+          <p className="break-all px-6 text-center text-[12.5px] text-muted">{data.name}</p>
+          <audio src={data.data_url} controls autoPlay className="w-full max-w-[420px]" />
+        </div>
+      );
+    }
     if (data.kind === "pdf" && data.data_url) {
       return pdfViewerUi;
     }

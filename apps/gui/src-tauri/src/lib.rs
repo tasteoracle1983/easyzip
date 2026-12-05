@@ -59,6 +59,9 @@ pub struct CompressRequest {
     /// 分卷大小（字节，仅 7z）；省略/None = 不分卷
     #[serde(default)]
     pub volume_size: Option<u64>,
+    /// 排除规则（glob，匹配相对路径或文件名；目录命中整棵剪掉）
+    #[serde(default)]
+    pub excludes: Option<Vec<String>>,
 }
 
 fn default_level() -> i64 {
@@ -76,7 +79,7 @@ pub struct ExtractRequest {
 /// 空格预览的数据载荷。文本直接给字符串；二进制给 data URL。
 #[derive(Debug, Serialize)]
 pub struct PreviewView {
-    /// text | image | pdf | office | unsupported
+    /// text | image | video | audio | pdf | office | unsupported
     pub kind: String,
     pub name: String,
     /// kind=text 时的内容（可能截断）
@@ -126,6 +129,15 @@ fn preview_mime(ext: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         "pdf" => "application/pdf",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" | "oga" => "audio/ogg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
         _ => "application/octet-stream",
     }
 }
@@ -133,6 +145,8 @@ fn preview_mime(ext: &str) -> &'static str {
 fn preview_kind(ext: &str) -> &'static str {
     match ext {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" => "image",
+        "mp4" | "m4v" | "webm" | "mov" | "mkv" => "video",
+        "mp3" | "wav" | "ogg" | "oga" | "flac" | "m4a" => "audio",
         "pdf" => "pdf",
         "docx" | "xlsx" | "pptx" => "office",
         "ofd" => "ofd",
@@ -169,7 +183,10 @@ async fn preview_entry(
         let paths = staging
             .stage(Path::new(&archive), &[PathBuf::from(&entry)], password.as_deref())
             .map_err(|e| e.to_string())?;
-        let path = paths.into_iter().next().ok_or_else(|| "预览文件不可用".to_string())?;
+        let path = paths
+            .into_iter()
+            .next()
+            .ok_or_else(|| core_i18n::tr("preview.unavailable"))?;
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let staging_path = path.to_string_lossy().to_string();
 
@@ -361,13 +378,13 @@ fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String
 
     let src = Path::new(source);
     let meta =
-        std::fs::metadata(src).map_err(|_| "预览源文件已失效，请重新打开预览".to_string())?;
+        std::fs::metadata(src).map_err(|_| core_i18n::tr("preview.stale"))?;
     let ext = Path::new(name)
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     let Some((family, progids)) = fidelity_family(&ext) else {
-        return Err(format!("此格式（.{ext}）暂不支持高保真预览"));
+        return Err(core_i18n::trf("fidelity.unsupported", &[("ext", &ext)]));
     };
     let script = fidelity_ps_script(family);
 
@@ -395,7 +412,7 @@ fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String
     // 同一文件不允许并发转换
     let mut inflight = fidelity_inflight().lock().unwrap();
     if !inflight.insert(key.clone()) {
-        return Err("此文件正在转换中，请稍候".to_string());
+        return Err(core_i18n::tr("fidelity.busy").to_string());
     }
     drop(inflight);
 
@@ -434,7 +451,9 @@ fn run_fidelity_conversion(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     let cmd = cmd.creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd.spawn().map_err(|e| format!("无法启动 PowerShell：{e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| core_i18n::trf("fidelity.err.powershell", &[("err", &e.to_string())]))?;
 
     // 转换大文件可能要十几秒，给 3 分钟上限
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -448,7 +467,7 @@ fn run_fidelity_conversion(
             None if Instant::now() > deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("转换超时（3 分钟），可继续使用快速预览".to_string());
+                return Err(core_i18n::tr("fidelity.timeout").to_string());
             }
             None => std::thread::sleep(Duration::from_millis(150)),
         }
@@ -456,7 +475,7 @@ fn run_fidelity_conversion(
     let status = status.expect("循环退出时必有状态");
 
     if status.code() == Some(3) {
-        return Err("本机未检测到 Microsoft Office 或 WPS，无法进行高保真预览".to_string());
+        return Err(core_i18n::tr("fidelity.no_office").to_string());
     }
 
     // 关键：Word 导出后进程常自行崩溃，PowerShell 退出时会被 COM 清理拖垮
@@ -477,11 +496,16 @@ fn run_fidelity_conversion(
         })
         .unwrap_or_default();
     let text = String::from_utf8_lossy(&stderr_bytes);
-    let tail = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("未知错误");
+    let tail = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or(&core_i18n::tr("fidelity.unknown_err"))
+        .to_string();
     if !status.success() {
-        return Err(format!("Office 转换失败：{tail}"));
+        return Err(core_i18n::trf("fidelity.convert_failed", &[("err", &tail)]));
     }
-    Err("Office 未输出 PDF 文件，可能不兼容此文档".to_string())
+    Err(core_i18n::tr("fidelity.no_pdf").to_string())
 }
 
 #[derive(Default)]
@@ -613,7 +637,7 @@ async fn start_extract(
         &app,
         TaskUpdate {
             id: id.clone(),
-            title: format!("解压 {}", file_name(&req.archive)),
+            title: core_i18n::trf("task.extract_name", &[("name", &file_name(&req.archive))]),
             kind: "extract".into(),
             status: "running".into(),
             done: 0,
@@ -630,7 +654,8 @@ async fn start_extract(
             let total: u64 = reader.entries().iter().map(|e| e.size).sum();
             let app2 = app_handle.clone();
             let tid = task_id.clone();
-            let title = format!("解压 {}", file_name(&req.archive));
+            let title =
+                core_i18n::trf("task.extract_name", &[("name", &file_name(&req.archive))]);
             reader.extract_all(
                 Path::new(&req.dest),
                 flag,
@@ -662,19 +687,22 @@ async fn start_extract(
                 &app_handle,
                 TaskUpdate {
                     id: task_id.clone(),
-                    title: "解压".into(),
+                    title: core_i18n::tr("task.extract").into(),
                     kind: "extract".into(),
                     status: "done".into(),
                     done: 1,
                     total: 1,
-                    message: Some(format!("用时 {elapsed:.1}s")),
+                    message: Some(core_i18n::trf(
+                        "task.elapsed",
+                        &[("t", &format!("{elapsed:.1}"))],
+                    )),
                 },
             ),
             Err(e) => emit(
                 &app_handle,
                 TaskUpdate {
                     id: task_id.clone(),
-                    title: "解压".into(),
+                    title: core_i18n::tr("task.extract").into(),
                     kind: "extract".into(),
                     status: "failed".into(),
                     done: 0,
@@ -705,7 +733,7 @@ async fn start_compress(
         &app,
         TaskUpdate {
             id: id.clone(),
-            title: format!("压缩 → {}", file_name(&req.output)),
+            title: core_i18n::trf("task.compress_to", &[("dest", &file_name(&req.output))]),
             kind: "compress".into(),
             status: "running".into(),
             done: 0,
@@ -716,11 +744,12 @@ async fn start_compress(
 
     std::thread::spawn(move || {
         let start = Instant::now();
-        let title = format!("压缩 → {}", file_name(&req.output));
+        let title = core_i18n::trf("task.compress_to", &[("dest", &file_name(&req.output))]);
 
         let result = (|| -> anyhow::Result<()> {
             let inputs: Vec<PathBuf> = req.paths.iter().map(PathBuf::from).collect();
-            let files = collect_files(&inputs)?;
+            let files =
+                core_archive::collect_files_excluding(&inputs, req.excludes.as_deref().unwrap_or(&[]))?;
             let total: u64 = files.iter().map(|f| f.size).sum();
             let options = CompressOptions {
                 format: resolve_format(req.format.as_deref(), Some(&req.output)),
@@ -766,7 +795,7 @@ async fn start_compress(
 
             for file in &files {
                 if flag.load(Ordering::SeqCst) {
-                    anyhow::bail!("操作已取消");
+                    anyhow::bail!("{}", core_i18n::tr("task.cancelled"));
                 }
                 if file.is_dir {
                     writer.add_dir(&file.abs, &file.rel)?;
@@ -789,7 +818,10 @@ async fn start_compress(
                     status: "done".into(),
                     done: 1,
                     total: 1,
-                    message: Some(format!("用时 {elapsed:.1}s")),
+                    message: Some(core_i18n::trf(
+                        "task.elapsed",
+                        &[("t", &format!("{elapsed:.1}"))],
+                    )),
                 },
             ),
             Err(e) => emit(
@@ -816,6 +848,82 @@ fn cancel_task(tasks: State<'_, Tasks>, id: String) {
     tasks.cancel(&id);
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ConvertRequest {
+    pub archive: String,
+    /// 目标格式：zip / 7z / zst
+    pub format: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default = "default_level")]
+    pub level: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConvertResult {
+    pub dest: String,
+    pub size: u64,
+}
+
+/// 归档格式互转：临时目录展开 → 重收集 → 写入目标格式。
+#[tauri::command]
+async fn convert_archive(req: ConvertRequest) -> Result<ConvertResult, String> {
+    let fmt = req.format.to_ascii_lowercase();
+    tauri::async_runtime::spawn_blocking(move || -> Result<ConvertResult, String> {
+        let format = resolve_format(Some(&fmt), None);
+        if format.is_read_only() {
+            return Err(core_i18n::tr("cli.err.unsupported_format").replace("{f}", format.extension()));
+        }
+        let src = Path::new(&req.archive);
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "archive".into());
+        // zst 目标固定 tar-in-zstd 布局：a.zip → a.tar.zst
+        let dest_ext = if fmt == "zst" { "tar.zst" } else { &fmt };
+        let dest = unique_path(&src.with_file_name(format!("{stem}.{dest_ext}")));
+        let options = CompressOptions {
+            format,
+            level: req.level,
+            password: None, // 目标包不加密；密码只用于打开源包
+            volume_size: None,
+        };
+        let size = core_archive::convert_archive(
+            src,
+            &dest,
+            &options,
+            req.password.as_deref(),
+            &[],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(ConvertResult { dest: dest.to_string_lossy().into_owned(), size })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 计算文件 SHA-256（64KB 分块流式读取，兼容大文件）。
+#[tauri::command]
+async fn archive_sha256(path: String) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = std::io::Read::read(&mut f, &mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let digest = hasher.finalize();
+        Ok(digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn reveal_in_explorer(path: String) -> Result<(), String> {
     #[cfg(windows)]
@@ -829,7 +937,7 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = path;
-        Err("仅支持 Windows".into())
+        Err(core_i18n::tr("task.windows_only").into())
     }
 }
 /// 设置窗口标题栏（非客户区）主题，跟随前端浅色/深色选择。
@@ -904,9 +1012,15 @@ pub struct AppSettings {
     /// 常驻后台：关闭窗口最小化到任务栏，程序继续运行（全局热键始终可用）
     #[serde(default)]
     pub resident: bool,
-    /// 全局热键（Ctrl+Alt+Z）：读剪贴板文件列表，就地压缩/解压
+    /// 全局热键开关：读剪贴板文件列表，就地压缩/解压
     #[serde(default = "default_true")]
     pub hotkey_enabled: bool,
+    /// 全局热键组合（如 "Ctrl+Alt+Z"），None = 默认 Ctrl+Alt+Z
+    #[serde(default)]
+    pub hotkey: Option<String>,
+    /// 后端语言（通知/托盘菜单），"zh-CN" / "en-US"；None = 跟随系统
+    #[serde(default)]
+    pub lang: Option<String>,
     /// 开机自启
     #[serde(default)]
     pub autostart: bool,
@@ -927,11 +1041,52 @@ impl Default for AppSettings {
         Self {
             resident: false,
             hotkey_enabled: true,
+            hotkey: None,
+            lang: None,
             autostart: false,
             last_format: None,
             last_level: None,
         }
     }
+}
+
+/// 当前生效的全局热键字符串（tauri global-shortcut 描述格式，小写）。
+pub fn current_hotkey() -> String {
+    let s = current_settings().hotkey.unwrap_or_else(|| "Ctrl+Alt+Z".into());
+    s.trim().to_ascii_lowercase()
+}
+
+/// 展示用热键文本（"Ctrl+Alt+Z"）。
+pub fn current_hotkey_display() -> String {
+    let s = current_hotkey();
+    let mut parts: Vec<String> = s
+        .split('+')
+        .map(|p| {
+            if p.len() == 1 { p.to_uppercase() } else { capitalize_first(p) }
+        })
+        .collect();
+    let key = parts.pop().unwrap_or_default();
+    parts.sort_by_key(|m| match m.to_lowercase().as_str() {
+        "ctrl" => 0,
+        "alt" => 1,
+        "shift" => 2,
+        _ => 3,
+    });
+    parts.push(key);
+    parts.join("+")
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// 把设置里的语言应用到全局 i18n（None = 跟随系统）。
+fn apply_lang_setting(lang: &Option<String>) {
+    core_i18n::set_lang(lang.as_deref().map(core_i18n::Lang::from_code));
 }
 
 fn settings_lock() -> &'static RwLock<AppSettings> {
@@ -983,8 +1138,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 
-    let open = MenuItem::with_id(app, "tray-open", "打开 EasyZip", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "tray-quit", "退出 EasyZip", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "tray-open", core_i18n::tr("tray.open"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray-quit", core_i18n::tr("tray.quit"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
 
     TrayIconBuilder::with_id("easyzip-tray")
@@ -993,7 +1148,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 .cloned()
                 .ok_or_else(|| tauri::Error::AssetNotFound("default window icon".into()))?,
         )
-        .tooltip("EasyZip — Ctrl+Alt+Z 就地压缩/解压")
+        .tooltip(core_i18n::trf("tray.tooltip", &[("hotkey", current_hotkey_display().as_str())]))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1047,10 +1202,14 @@ fn set_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
     applied?;
 
     // 全局热键开关立即生效
-    let hotkey_changed = current_settings().hotkey_enabled != settings.hotkey_enabled;
+    let hotkey_changed = current_settings().hotkey_enabled != settings.hotkey_enabled
+        || current_settings().hotkey != settings.hotkey;
     if hotkey_changed {
         apply_hotkey_registration(&app, settings.hotkey_enabled);
     }
+
+    // 后端语言立即生效
+    apply_lang_setting(&settings.lang);
 
     persist_settings(&app, &settings);
     *settings_lock().write().unwrap_or_else(|p| p.into_inner()) = settings.clone();
@@ -1134,8 +1293,8 @@ fn handle_hotkey(app: &AppHandle) {
         if paths.is_empty() {
             desktop_notify(
                 app,
-                "EasyZip 快捷键",
-                "剪贴板里没有文件：先在资源管理器选中文件按 Ctrl+C 复制，再按 Ctrl+Alt+Z。",
+                core_i18n::tr("hotkey.title"),
+                &core_i18n::trf("notify.hotkey_no_files", &[("hotkey", current_hotkey_display().as_str())]),
             );
             return;
         }
@@ -1144,13 +1303,12 @@ fn handle_hotkey(app: &AppHandle) {
     }
 }
 
-/// 按设置注册 / 注销全局热键（Ctrl+Alt+Z）。
+/// 按设置注册 / 注销全局热键（默认 Ctrl+Alt+Z，可在设置中自定义）。
 fn apply_hotkey_registration(app: &AppHandle, enabled: bool) {
     use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
+    let _ = app.global_shortcut().unregister_all();
     if enabled {
-        let _ = app.global_shortcut().register("ctrl+alt+z");
-    } else {
-        let _ = app.global_shortcut().unregister("ctrl+alt+z");
+        let _ = app.global_shortcut().register(current_hotkey().as_str());
     }
 }
 
@@ -1214,6 +1372,7 @@ fn is_archive_file(p: &Path) -> bool {
             | Some("tbz")
             | Some("txz")
             | Some("tzst")
+            | Some("zst")
     )
 }
 
@@ -1397,12 +1556,23 @@ fn handle_drop(app: &AppHandle, paths: Vec<PathBuf>) {
             }
         }
         if failed == 0 {
-            desktop_notify(app, "EasyZip 解压完成", &format!("{ok} 个压缩包已就地解压（原目录）"));
+            desktop_notify(
+                app,
+                core_i18n::tr("notify.extract_done"),
+                &core_i18n::trf("notify.extract_done_batch", &[("n", ok.to_string().as_str())]),
+            );
         } else {
             desktop_notify(
                 app,
-                "EasyZip 解压结果",
-                &format!("{ok} 个成功，{failed} 个失败：{first_err}"),
+                core_i18n::tr("notify.extract_result"),
+                &core_i18n::trf(
+                    "notify.batch_result",
+                    &[
+                        ("ok", ok.to_string().as_str()),
+                        ("failed", failed.to_string().as_str()),
+                        ("err", first_err.as_str()),
+                    ],
+                ),
             );
         }
     } else {
@@ -1465,7 +1635,10 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
     app.state::<Tasks>().register(&id);
     let app2 = app.clone();
     let tid = id.clone();
-    let title = format!("解压 {}", file_name(&archive.to_string_lossy()));
+    let title = core_i18n::trf(
+        "task.extract_name",
+        &[("name", &file_name(&archive.to_string_lossy()))],
+    );
     let _ = app.emit(
         "task://update",
         TaskUpdate {
@@ -1478,7 +1651,11 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
             message: None,
         },
     );
-    desktop_notify(app, "EasyZip 开始解压", &file_name(&archive.to_string_lossy()));
+    desktop_notify(
+        app,
+        core_i18n::tr("notify.extract_start"),
+        &file_name(&archive.to_string_lossy()),
+    );
 
     let result = (|| -> anyhow::Result<()> {
         let _total: u64 = entries.iter().map(|e| e.size).sum();
@@ -1524,8 +1701,8 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
             app.state::<Tasks>().finish(&id);
             desktop_notify(
                 app,
-                "EasyZip：压缩包已加密",
-                "点击任务栏图标打开 EasyZip，打开压缩包后输入密码解压",
+                core_i18n::tr("notify.encrypted_title"),
+                core_i18n::tr("notify.encrypted_body"),
             );
             return Err(e.to_string());
         }
@@ -1580,7 +1757,9 @@ fn extract_drop(app: &AppHandle, archive: &Path, dir: &Path) -> Result<(), Strin
                     message: None,
                 },
             );
-            place.map(|_| ()).map_err(|e| format!("解压落位失败：{e}"))
+            place.map(|_| ()).map_err(|e| {
+                core_i18n::trf("task.place_failed", &[("err", e.as_str())])
+            })
         }
     }
 }
@@ -1604,7 +1783,11 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
     let format = settings
         .last_format
         .as_deref()
-        .filter(|f| f.eq_ignore_ascii_case("zip") || f.eq_ignore_ascii_case("7z"))
+        .filter(|f| {
+            f.eq_ignore_ascii_case("zip")
+                || f.eq_ignore_ascii_case("7z")
+                || f.eq_ignore_ascii_case("zst")
+        })
         .map(|f| f.to_ascii_lowercase())
         .unwrap_or_else(|| "zip".into());
     let level = settings.last_level.unwrap_or(6).clamp(0, 9);
@@ -1613,14 +1796,20 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "archive".into());
-    let output = unique_path(&dir.join(format!("{base}.{format}")));
+    // zst：单文件 → 裸帧 .zst；多文件/目录 → tar-in-zstd .tar.zst
+    let ext = if format == "zst" {
+        if paths.len() == 1 && paths[0].is_file() { "zst" } else { "tar.zst" }
+    } else {
+        &format
+    };
+    let output = unique_path(&dir.join(format!("{base}.{ext}")));
 
     let id = format!("compress-{}", next_id());
     let flag = Arc::new(AtomicBool::new(false));
     app.state::<Tasks>().register(&id);
     let app2 = app.clone();
     let tid = id.clone();
-    let title = format!("压缩 → {}", file_name(&output.to_string_lossy()));
+    let title = core_i18n::trf("task.compress_to", &[("dest", file_name(&output.to_string_lossy()).as_str())]);
     let _ = app.emit(
         "task://update",
         TaskUpdate {
@@ -1635,8 +1824,11 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
     );
     desktop_notify(
         app,
-        "EasyZip 开始压缩",
-        &format!("{} 个文件 → {}", paths.len(), file_name(&output.to_string_lossy())),
+        core_i18n::tr("notify.compress_start"),
+        &core_i18n::trf(
+            "notify.files_to",
+            &[("n", paths.len().to_string().as_str()), ("dest", file_name(&output.to_string_lossy()).as_str())],
+        ),
     );
 
     let inputs: Vec<PathBuf> = paths.to_vec();
@@ -1680,7 +1872,7 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
             let mut writer = create_writer_with_progress(&output, &options, Some(progress))?;
             for f in &files {
                 if flag.load(Ordering::SeqCst) {
-                    anyhow::bail!("操作已取消");
+                    anyhow::bail!(core_i18n::tr("task.cancelled"));
                 }
                 if f.is_dir {
                     writer.add_dir(&f.abs, &f.rel)?;
@@ -1711,18 +1903,20 @@ fn compress_drop(app: &AppHandle, paths: &[PathBuf], dir: &Path) {
                 let size = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
                 desktop_notify(
                     &app2,
-                    "EasyZip 压缩完成",
-                    &format!(
-                        "{}（{}）已生成在原目录",
-                        file_name(&output.to_string_lossy()),
-                        human_size(size)
+                    core_i18n::tr("notify.compress_done"),
+                    &core_i18n::trf(
+                        "notify.generated_in_place",
+                        &[
+                            ("name", file_name(&output.to_string_lossy()).as_str()),
+                            ("kind", human_size(size).as_str()),
+                        ],
                     ),
                 );
             }
             Err(e) => {
                 // 清理半成品
                 let _ = std::fs::remove_file(&output);
-                desktop_notify(&app2, "EasyZip 压缩失败", &e.to_string());
+                desktop_notify(&app2, core_i18n::tr("notify.compress_failed"), &e.to_string());
             }
         }
     });
@@ -1758,9 +1952,13 @@ fn sync_taskbar_progress(app: &AppHandle, update: &TaskUpdate) {
 fn resolve_format(explicit: Option<&str>, output: Option<&str>) -> ArchiveFormat {
     match explicit {
         Some(f) if f.eq_ignore_ascii_case("7z") => ArchiveFormat::SevenZ,
+        Some(f) if f.eq_ignore_ascii_case("zst") || f.eq_ignore_ascii_case("zstd") => {
+            ArchiveFormat::Zstd
+        }
         Some(_) => ArchiveFormat::Zip,
         None => match output.and_then(|o| Path::new(o).extension()).and_then(|e| e.to_str()) {
             Some(ext) if ext.eq_ignore_ascii_case("7z") => ArchiveFormat::SevenZ,
+            Some(ext) if ext.eq_ignore_ascii_case("zst") => ArchiveFormat::Zstd,
             _ => ArchiveFormat::Zip,
         },
     }
@@ -1823,7 +2021,7 @@ async fn extract_entries(
             .map(|e| e.relative_path.clone())
             .collect();
         if wanted.is_empty() {
-            return Err("没有匹配的条目可解压".to_string());
+            return Err(core_i18n::tr("task.no_matching").into());
         }
         let count = wanted.len();
         reader.extract_selected(&wanted, Path::new(&dest)).map_err(|e| e.to_string())?;
@@ -1855,7 +2053,7 @@ async fn open_entry(
             .into_iter()
             .next()
             .map(|p| p.to_string_lossy().to_string())
-            .ok_or_else(|| "解压后没有可用文件".to_string())
+            .ok_or_else(|| core_i18n::tr("task.no_usable_files").to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1880,7 +2078,9 @@ async fn add_entries(
                 let name = abs
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
-                    .ok_or_else(|| format!("无法取得文件名：{p}"))?;
+                    .ok_or_else(|| {
+                        core_i18n::trf("preview.err.no_file_name", &[("p", &p)])
+                    })?;
                 let rel = if prefix.trim().is_empty() {
                     PathBuf::from(&name)
                 } else {
@@ -2053,8 +2253,9 @@ pub fn run() {
         })
         .setup(|app| {
             spawn_clip_janitor();
-            // 启动时把磁盘设置载入内存缓存
+            // 启动时把磁盘设置载入内存缓存，并应用语言设置
             let loaded = load_settings_from_disk(app.handle());
+            apply_lang_setting(&loaded.lang);
             *settings_lock().write().unwrap_or_else(|p| p.into_inner()) = loaded;
             // 按设置注册全局热键（Ctrl+Alt+Z）
             apply_hotkey_registration(app.handle(), current_settings().hotkey_enabled);
@@ -2072,6 +2273,8 @@ pub fn run() {
             start_extract,
             start_compress,
             cancel_task,
+            convert_archive,
+            archive_sha256,
             reveal_in_explorer,
             copy_entries,
             extract_entries,
@@ -2090,7 +2293,7 @@ pub fn run() {
             set_drop_scope,
         ])
         .build(tauri::generate_context!())
-        .expect("EasyZip GUI 启动失败");
+        .expect(core_i18n::tr("err.gui_launch_failed"));
 
     app.run(|_, event| {
         // 退出时只清理过期项，避免删掉用户刚复制的文件

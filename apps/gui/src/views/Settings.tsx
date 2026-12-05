@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, friendlyError, humanSize } from "../api";
+import { api, friendlyError, humanSize, type AppSettings } from "../api";
 import { t, type Lang } from "../i18n";
 import { Button, Card, Modal } from "../ui";
 import { DONATE_QR } from "../donate-qr";
@@ -55,19 +55,15 @@ export default function Settings({
   setLang: (l: Lang) => void;
   notify: (msg: string, kind?: "ok" | "err") => void;
   resident: boolean;
-  applySettings: (s: {
-    resident: boolean;
-    hotkey_enabled: boolean;
-    autostart: boolean;
-    last_format: string | null;
-    last_level: number | null;
-  }) => Promise<void>;
+  applySettings: (s: AppSettings) => Promise<void>;
 }) {
   const [clipBytes, setClipBytes] = useState<number | null>(null);
   const [showDonate, setShowDonate] = useState(false);
   const [residentOn, setResidentOn] = useState(resident);
   const [autostartOn, setAutostartOn] = useState(false);
   const [hotkeyOn, setHotkeyOn] = useState(true);
+  const [hotkey, setHotkeyStr] = useState("ctrl+alt+z");
+  const [capturing, setCapturing] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -80,6 +76,7 @@ export default function Settings({
       .then((s) => {
         setAutostartOn(s.autostart);
         setHotkeyOn(s.hotkey_enabled);
+        setHotkeyStr(s.hotkey || "ctrl+alt+z");
       })
       .catch(() => undefined);
   }, []);
@@ -93,13 +90,7 @@ export default function Settings({
     setBusy(true);
     try {
       const s = await api.getSettings();
-      const merged = {
-        resident: next.resident ?? s.resident,
-        hotkey_enabled: next.hotkey_enabled ?? s.hotkey_enabled,
-        autostart: next.autostart ?? s.autostart,
-        last_format: s.last_format,
-        last_level: s.last_level,
-      };
+      const merged = { ...s, ...next };
       await applySettings(merged);
       setResidentOn(merged.resident);
       setAutostartOn(merged.autostart);
@@ -109,6 +100,52 @@ export default function Settings({
     } finally {
       setBusy(false);
     }
+  }
+
+  /// 保存自定义热键（null = 恢复默认 Ctrl+Alt+Z）
+  async function saveHotkey(next: string | null) {
+    try {
+      const s = await api.getSettings();
+      await applySettings({ ...s, hotkey: next });
+      setHotkeyStr(next || "ctrl+alt+z");
+      notify(t("settings.hotkey.saved"), "ok");
+    } catch (e) {
+      notify(friendlyError(e), "err");
+    }
+  }
+
+  // 捕获新热键：window 级 keydown，必须含 Ctrl/Alt/Shift/Super 修饰键 + 主键
+  useEffect(() => {
+    if (!capturing) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setCapturing(false);
+        return;
+      }
+      const key = e.key.toLowerCase();
+      // 只按了修饰键本身：等待主键
+      if (["control", "alt", "shift", "meta"].includes(key)) return;
+      const mods: string[] = [];
+      if (e.ctrlKey) mods.push("ctrl");
+      if (e.altKey) mods.push("alt");
+      if (e.shiftKey) mods.push("shift");
+      if (e.metaKey) mods.push("super");
+      if (mods.length === 0) return;
+      setCapturing(false);
+      void saveHotkey([...mods, key].join("+"));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [capturing]);
+
+  function displayHotkey(h: string): string {
+    return h
+      .split("+")
+      .map((p) => (p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)))
+      .join("+");
   }
 
   useEffect(() => {
@@ -201,7 +238,14 @@ export default function Settings({
           ] as [Lang, string][]).map(([key, label]) => (
             <button
               key={key}
-              onClick={() => setLang(key)}
+              onClick={() => {
+                setLang(key);
+                // 同步后端语言（通知 / 托盘 / 右键菜单文案），立即生效
+                void api
+                  .getSettings()
+                  .then((s) => applySettings({ ...s, lang: key === "zh" ? "zh-CN" : "en-US" }))
+                  .catch(() => undefined);
+              }}
               className={`rounded-md px-3 py-1.5 text-[12.5px] transition-colors ${
                 lang === key ? "bg-brand text-white" : "text-muted hover:bg-[var(--surface-2)]"
               }`}
@@ -233,6 +277,26 @@ export default function Settings({
             <span className="text-[12.5px]">{t("settings.hotkey.enable")}</span>
           </label>
           <p className="text-[12px] text-muted">{t("settings.hotkey.hint")}</p>
+          {/* 热键自定义：点击捕获组合键 */}
+          <div className="flex flex-wrap items-center gap-2 pl-8">
+            <span className="rounded-md bg-[var(--surface-2)] px-2.5 py-1 font-mono text-[12px] text-ink">
+              {displayHotkey(hotkey)}
+            </span>
+            {capturing ? (
+              <span className="text-[12px] text-brand">{t("settings.hotkey.press")}</span>
+            ) : (
+              <>
+                <Button size="sm" variant="ghost" onClick={() => setCapturing(true)}>
+                  {t("settings.hotkey.custom")}
+                </Button>
+                {hotkey !== "ctrl+alt+z" && (
+                  <Button size="sm" variant="ghost" onClick={() => void saveHotkey(null)}>
+                    {t("settings.hotkey.reset")}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </Card>
 

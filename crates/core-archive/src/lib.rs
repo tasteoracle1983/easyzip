@@ -18,8 +18,11 @@ mod split;
 mod tar_reader;
 mod zip_reader;
 mod zip_writer;
+mod zstd_reader;
+mod zstd_writer;
 
 pub use split::{join_volumes, parse_volume_size, split_file, split_first_volume};
+pub use zstd_reader::ZstdArchiveReader;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,6 +42,8 @@ pub enum ArchiveFormat {
     Rar,
     /// 只读：tar / tar.gz / tar.bz2 / tar.xz / tar.zst。
     Tar,
+    /// ZSTD：单文件 = 裸 .zst 帧；目录/多文件 = tar + zst（.tar.zst）。
+    Zstd,
 }
 
 impl ArchiveFormat {
@@ -48,6 +53,7 @@ impl ArchiveFormat {
             Self::SevenZ => "7z",
             Self::Rar => "rar",
             Self::Tar => "tar",
+            Self::Zstd => "zst",
         }
     }
 
@@ -142,12 +148,38 @@ pub struct PendingFile {
     pub is_dir: bool,
 }
 
-/// 递归展开待压缩路径，返回扁平的条目清单。
-///
-/// **目录本身也会作为一个条目返回**（`is_dir = true`，`size = 0`），
-/// 这样嵌套的空目录不会在归档里消失；调用方按返回顺序逐个写入即可，
-/// 不需要写入器再做第二次递归。
+/// 递归展开待压缩路径，返回扁平的条目清单（不排除任何文件）。
 pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
+    collect_files_excluding(inputs, &[])
+}
+
+/// 递归展开待压缩路径，排除匹配 glob 模式的条目。
+///
+/// 匹配规则：模式同时作用于**完整相对路径**与**文件名**——
+/// `node_modules` 匹配任意层级的该目录（并整棵剪掉），
+/// `*.log` 匹配任意层级的 log 文件。`*` 不跨目录分隔符，
+/// 需要跨层用 `**`（如 `build/**/*.tmp`）。
+pub fn collect_files_excluding(inputs: &[PathBuf], patterns: &[String]) -> Result<Vec<PendingFile>> {
+    use walkdir::WalkDir;
+
+    let glob_set = if patterns.is_empty() {
+        None
+    } else {
+        let mut builder = globset::GlobSetBuilder::new();
+        for p in patterns {
+            if !p.trim().is_empty() {
+                builder.add(globset::Glob::new(p.trim())?);
+            }
+        }
+        Some(builder.build()?)
+    };
+
+    let excluded = |rel: &Path, name: &str| -> bool {
+        let Some(gs) = &glob_set else { return false };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        gs.is_match(rel_str.as_str()) || gs.is_match(name)
+    };
+
     let mut out = Vec::new();
 
     for input in inputs {
@@ -156,6 +188,9 @@ pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
             .with_context(|| format!("无法取得路径的文件名：{}", input.display()))?;
 
         if input.is_file() {
+            if excluded(Path::new(&name.to_string_lossy().as_ref()), &name.to_string_lossy()) {
+                continue;
+            }
             let size = std::fs::metadata(input)?.len();
             out.push(PendingFile {
                 abs: input.clone(),
@@ -170,16 +205,24 @@ pub fn collect_files(inputs: &[PathBuf]) -> Result<Vec<PendingFile>> {
                 size: 0,
                 is_dir: true,
             });
-            for entry in walkdir::WalkDir::new(input).min_depth(1).follow_links(false) {
-                let entry = entry?;
+            // filter_entry：命中的目录整棵剪掉，避免深挖 node_modules 之类的巨型目录
+            let walker = WalkDir::new(input).min_depth(1).follow_links(false).into_iter()
+                .filter_entry(|e| {
+                    let Some(gs) = &glob_set else { return true };
+                    let rel = Path::new(name).join(e.path().strip_prefix(input).unwrap_or(e.path()));
+                    let fname = e.file_name().to_string_lossy();
+                    !(gs.is_match(rel.to_string_lossy().replace('\\', "/").as_str())
+                        || gs.is_match(fname.as_ref()))
+                });
+            for entry in walker {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(_) => continue,
+                };
                 let rel = Path::new(name).join(entry.path().strip_prefix(input)?);
                 let is_dir = entry.file_type().is_dir();
-                out.push(PendingFile {
-                    abs: entry.path().to_path_buf(),
-                    rel,
-                    size: if is_dir { 0 } else { entry.metadata()?.len() },
-                    is_dir,
-                });
+                let size = if is_dir { 0 } else { entry.metadata()?.len() };
+                out.push(PendingFile { abs: entry.path().to_path_buf(), rel, size, is_dir });
             }
         } else {
             bail!("路径不存在或不是普通文件/目录：{}", input.display());
@@ -218,10 +261,15 @@ pub fn detect_format(path: &Path) -> Result<ArchiveFormat> {
     if (n >= 262 && &magic[257..262] == b"ustar") || is_tar_ext {
         return Ok(ArchiveFormat::Tar);
     }
+    // 裸 .zst（不含 .tar.zst，上面已拦截）：单文件压缩帧
+    if name_lower.ends_with(".zst") {
+        return Ok(ArchiveFormat::Zstd);
+    }
     match path.extension().and_then(|s| s.to_str()) {
         Some(ext) if ext.eq_ignore_ascii_case("zip") => Ok(ArchiveFormat::Zip),
         Some(ext) if ext.eq_ignore_ascii_case("7z") => Ok(ArchiveFormat::SevenZ),
         Some(ext) if ext.eq_ignore_ascii_case("rar") => Ok(ArchiveFormat::Rar),
+        Some(ext) if ext.eq_ignore_ascii_case("zst") => Ok(ArchiveFormat::Zstd),
         _ => bail!("无法识别归档格式：{}", path.display()),
     }
 }
@@ -265,6 +313,9 @@ pub fn create_writer_with_progress(
         ArchiveFormat::SevenZ => {
             Box::new(sevenz_writer::SevenZArchiveWriter::create(path, options, progress)?)
         }
+        ArchiveFormat::Zstd => {
+            Box::new(zstd_writer::ZstdArchiveWriter::create(path, options, progress)?)
+        }
         ArchiveFormat::Rar => bail!("RAR 为只读格式（版权限制），EasyZip 不支持创建 RAR 归档"),
         ArchiveFormat::Tar => bail!("tar 系为只读格式，EasyZip 暂不支持创建 tar 归档"),
     };
@@ -285,7 +336,59 @@ pub fn open_reader(path: &Path, password: Option<&str>) -> Result<Box<dyn Archiv
         }
         ArchiveFormat::Rar => Ok(Box::new(rar_reader::RarArchiveReader::open(path, password)?)),
         ArchiveFormat::Tar => Ok(Box::new(tar_reader::TarArchiveReader::open(path, password)?)),
+        ArchiveFormat::Zstd => Ok(Box::new(zstd_reader::ZstdArchiveReader::open(path)?)),
     }
+}
+
+/// 归档格式转换：源归档 → 临时目录展开 → 重新收集 → 目标格式写入。
+///
+/// 磁盘换简单：避免为每个格式实现「条目流复制」接口；临时目录在返回前清理。
+/// `excludes` 作用于重新收集阶段（从源归档解出的内容里剔除）。
+pub fn convert_archive(
+    src: &Path,
+    dest: &Path,
+    options: &CompressOptions,
+    password: Option<&str>,
+    excludes: &[String],
+) -> Result<u64> {
+    if options.format.is_read_only() {
+        bail!("目标格式 {} 为只读，不支持创建", options.format.extension());
+    }
+    let mut reader = open_reader(src, password)?;
+
+    let staging = std::env::temp_dir().join(format!(
+        "easyzip-convert-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&staging)?;
+    let result = (|| -> Result<u64> {
+        let entries = reader.entries();
+        let total: u64 = entries.iter().map(|e| e.size).sum();
+        reader.extract_all(&staging, Arc::new(AtomicBool::new(false)), Box::new(|_, _| {}))?;
+
+        // 以 staging 的子项为收集根，避免把临时目录名写进归档条目
+        let mut roots = Vec::new();
+        for e in std::fs::read_dir(&staging)? {
+            roots.push(e?.path());
+        }
+        let files = collect_files_excluding(&roots, excludes)?;
+        let mut writer = create_writer(dest, options)?;
+        for f in &files {
+            if f.is_dir {
+                writer.add_dir(&f.abs, &f.rel)?;
+            } else {
+                writer.add_file(&f.abs, &f.rel)?;
+            }
+        }
+        writer.finish()?;
+        Ok(total)
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
 }
 
 pub fn is_cancelled(cancel: &AtomicBool) -> Result<()> {

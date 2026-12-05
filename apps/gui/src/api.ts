@@ -45,7 +45,12 @@ export type TaskUpdate = {
   message?: string | null;
 };
 
-export type ArchiveFormat = "zip" | "7z";
+export type ArchiveFormat = "zip" | "7z" | "zst";
+
+export type ConvertResult = {
+  dest: string;
+  size: number;
+};
 
 export type CompressRequest = {
   paths: string[];
@@ -55,6 +60,8 @@ export type CompressRequest = {
   format?: ArchiveFormat;
   /** 分卷大小（字节，仅 7z）；省略 = 不分卷 */
   volumeSize?: number | null;
+  /** 排除规则（glob，匹配相对路径或文件名） */
+  excludes?: string[] | null;
 };
 
 export type ExtractRequest = {
@@ -70,6 +77,15 @@ export const api = {
   startExtract: (req: ExtractRequest) => invoke<string>("start_extract", { req }),
   startCompress: (req: CompressRequest) => invoke<string>("start_compress", { req }),
   cancelTask: (id: string) => invoke<void>("cancel_task", { id }),
+  convertArchive: (
+    archive: string,
+    format: ArchiveFormat,
+    password?: string | null,
+  ) =>
+    invoke<ConvertResult>("convert_archive", {
+      req: { archive, format, password: password ?? null },
+    }),
+  archiveSha256: (path: string) => invoke<string>("archive_sha256", { path }),
   reveal: (path: string) => invoke<void>("reveal_in_explorer", { path }),
   copyEntries: (archive: string, entries: string[], password?: string | null) =>
     invoke<number>("copy_entries", { archive, entries, password: password ?? null }),
@@ -112,6 +128,10 @@ export type LaunchIntent = {
 export type AppSettings = {
   resident: boolean;
   hotkey_enabled: boolean;
+  /** 全局热键组合（tauri 格式，如 "ctrl+alt+z"）；null = 默认 Ctrl+Alt+Z */
+  hotkey?: string | null;
+  /** 后端语言（通知/托盘/右键菜单），"zh-CN" / "en-US"；null = 跟随系统 */
+  lang?: string | null;
   autostart: boolean;
   last_format: string | null;
   last_level: number | null;

@@ -31,12 +31,12 @@ fn find_gui(cli: &Path) -> Option<PathBuf> {
 }
 
 /// 注册 ProgID + OpenWithProgids，使 EasyZip 出现在"打开方式"列表且带图标。
-fn register_progid(cli: &Path, icon: &str, open_cmd: &str) -> Result<()> {
+fn register_progid(cli: &Path, icon: &str, open_cmd: &str, desc: &str) -> Result<()> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let classes = hkcu.open_subkey("Software\\Classes")?;
 
     let (prog, _) = classes.create_subkey(PROG_ID)?;
-    prog.set_value("", &"EasyZip 归档文件")?;
+    prog.set_value("", &desc)?;
     // 关键：DefaultIcon 必须是子键，其默认值为 "path,0"。
     // 之前写成 prog 下的命名值，导致资源管理器/打开方式显示通用图标。
     let (default_icon, _) = prog.create_subkey("DefaultIcon")?;
@@ -134,6 +134,9 @@ pub fn register(exe: &Path) -> Result<()> {
     let exe = resolve_cli(exe);
     let exe_str = exe.to_string_lossy().to_string();
     let icon = resolve_icon(&exe);
+    // 动词标签按系统 UI 语言选择（注册时机一次性决定，菜单刷新即生效）
+    let lang = core_i18n::Lang::detect_system();
+    let label = |key| core_i18n::t(lang, key);
     // 压缩动词由 MSIX 包的一级菜单独家提供；传统注册表只在"显示更多选项"里
     // 重复出现，且无法按文件类型过滤（会在 zip 上错误显示），故不再注册。
 
@@ -151,11 +154,11 @@ pub fn register(exe: &Path) -> Result<()> {
     for ext in ["zip", "7z", "rar"] {
         let parent = format!("Software\\Classes\\.{ext}\\shell");
         // 归档专属动词放最上方，模拟 WinRAR 的菜单顺序
-        set_verb(&parent, "EasyZip.Open", "用 EasyZip 打开(&O)", &open, &icon, Some("Top"), false)?;
+        set_verb(&parent, "EasyZip.Open", label("verb.open"), &open, &icon, Some("Top"), false)?;
         set_verb(
             &parent,
             "EasyZip.ExtractDialog",
-            "解压文件(&A)…",
+            label("verb.extract_dialog"),
             &extract_dialog,
             &icon,
             Some("Top"),
@@ -164,7 +167,7 @@ pub fn register(exe: &Path) -> Result<()> {
         set_verb(
             &parent,
             "EasyZip.ExtractToFolder",
-            "解压到「归档名」文件夹(&T)",
+            label("verb.extract_to_folder"),
             &extract_folder,
             &icon,
             Some("Top"),
@@ -173,7 +176,7 @@ pub fn register(exe: &Path) -> Result<()> {
         set_verb(
             &parent,
             "EasyZip.ExtractHere",
-            "解压到当前文件夹(&X)",
+            label("verb.extract_here"),
             &extract_here,
             &icon,
             Some("Top"),
@@ -182,7 +185,7 @@ pub fn register(exe: &Path) -> Result<()> {
     }
 
     // "打开方式"列表：ProgID + 图标
-    register_progid(&exe, &icon, &open)?;
+    register_progid(&exe, &icon, &open, label("verb.progid_desc"))?;
 
     Ok(())
 }

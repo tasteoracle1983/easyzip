@@ -19,8 +19,10 @@ tauri-plugin-global-shortcut = "2"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+sha2 = "0.11"
 core-archive = { path = "../../../crates/core-archive" }
 core-clipboard = { path = "../../../crates/core-clipboard" }
+core-i18n = { path = "../../../crates/core-i18n" }
 
 # 顶层窗口 OLE 拖放目标：接收「拖到任务栏图标」的投递（WebView2 只在子 HWND 注册，任务栏投递落到顶层窗口）
 [target.'cfg(windows)'.dependencies]
