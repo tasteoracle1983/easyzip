@@ -34,21 +34,29 @@ winget install --id NSIS.NSIS --accept-package-agreements --accept-source-agreem
 1. 停掉正在运行的 easyzip-gui.exe（避免 release exe 被占用）；
 2. `cargo build --release -p easyzip-cli`；
 3. 把 `easyzip.exe` 复制到 `apps/gui/src-tauri/binaries/easyzip-<target-triple>.exe`（`externalBin` 约定位置，已加入 `.gitignore`）；
-4. `npm run tauri build`：beforeBuildCommand 重建前端 + 内嵌资源，cargo release（custom-protocol），NSIS 打包；
-5. 若设置了 `SIGN_PFX_PATH` / `SIGN_PFX_PASSWORD` 环境变量，用 signtool 签 CLI exe 与 setup.exe。
+4. 把 MSIX 载荷（`shellext\staging` + `shellext\build\EasyZip.ContextMenu.msix`）拷入 `apps/gui/src-tauri/shellext/`（tauri.conf.json 的 `bundle.resources`），缺失时仅警告——安装包将只含经典右键菜单；
+5. `npm run tauri build`：beforeBuildCommand 重建前端 + 内嵌资源，cargo release（custom-protocol），NSIS 打包；bundle 目录只保留最新的 setup.exe；
+6. 若设置了 `SIGN_PFX_PATH` / `SIGN_PFX_PASSWORD` 环境变量，用 signtool 签 CLI exe 与 setup.exe。
 
 配置位于 `apps/gui/src-tauri/tauri.conf.json` 的 `bundle` 段：
 `targets: ["nsis"]`、`externalBin: ["binaries/easyzip"]`、
+`resources: ["shellext/*", "shellext/Assets/*"]`、
 `windows.nsis.installerHooks: "./installer-hooks.nsh"`。
 
-产物：`target/release/bundle/nsis/EasyZip_<version>-x64-setup.exe`。
+产物：`<workspace-target>/release/bundle/nsis/EasyZip_<version>-x64-setup.exe`
+（v1.0.0 约 6.5 MB，其中约 2 MB 为内置的 MSIX 稀疏包载荷）。
 
 ## 3. 右键菜单：安装即注册，卸载即清理
 
 NSIS 钩子（`apps/gui/src-tauri/installer-hooks.nsh`）已实现自动化：
 
-- **POSTINSTALL**：运行包内 `easyzip.exe register-context-menu`，自动写入 HKCU
-  ProgID（`EasyZip.Archive`）+ zip/7z/rar 动词 + OpenWithProgids，无需管理员；
+- **POSTINSTALL**：
+  1. 运行包内 `easyzip.exe register-context-menu`，自动写入 HKCU
+     ProgID（`EasyZip.Archive`）+ zip/7z/rar 动词 + OpenWithProgids，无需管理员；
+  2. 运行 `$INSTDIR\shellext\register-msix.ps1` 注册内置的稀疏 MSIX 包
+     （`Add-AppxPackage -ExternalLocation`）。签名证书不受信任的机器上注册失败
+     会被容忍（脚本 exit 1 被忽略），用户仍有「显示更多选项」中的经典菜单——
+     接入 SignPath 正式签名后此路径将全平台生效。
 - **PREUNINSTALL**：
   1. `easyzip.exe unregister-context-menu` 清掉 ProgID/动词/OpenWithProgids；
   2. 删除 10 个 EasyZip shell 扩展 CLSID（HKCU）；
@@ -101,14 +109,15 @@ Tauri 2 自动更新需要三样东西，目前都缺：
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo test --workspace`（当前 37 个）
+- [ ] `cargo test --workspace`（当前 61 个）
 - [ ] `npm run build`
-- [ ] `npm run tauri build` 产出 NSIS 安装包
+- [ ] `npm run tauri build` 产出 NSIS 安装包（约 6.5 MB）
 - [ ] 全新安装后：主页拖 zip 可浏览、拖文件可压缩、任务中心有进度
+- [ ] 全新安装后：`Get-AppxPackage EasyZip.ContextMenu` 存在且 `Status=Ok`，Win11 一级菜单可见
 - [ ] 设置页切换中英文 / 主题，重启后保持
 - [ ] 注册右键菜单后，文件多选一次生成一个包；`.zip` / `.7z` 打开正常
 - [ ] 从加密包复制文件到剪贴板，资源管理器 Ctrl+V 可粘贴
-- [ ] 卸载前清理右键菜单注册表项
+- [ ] 卸载前清理右键菜单注册表项与 MSIX 包
 
 ## 7. CI
 
@@ -121,49 +130,27 @@ Tauri 2 自动更新需要三样东西，目前都缺：
 
 本机没有 NSIS 与签名证书，所以完整安装包构建应在 CI 或装好 NSIS 的机器上做。
 
-## Win11 一级右键菜单：ExplorerCommandHandler 方案（2026-11-29）
+## Win11 一级右键菜单：IExplorerCommand + Sparse MSIX（已落地）
 
-### 现状：已实现并注册，待用户目视确认
-
-`shellext/` 下有 C++/MSVC 实现的 `IExplorerCommand` COM DLL（`EasyZipShellExt.dll`，139 KB），
+`shellext/` 下为 C++/MSVC 实现的 `IExplorerCommand` COM DLL（`EasyZipShellExt.dll`），
 提供 4 个动词：打开 / 解压文件… / 解压到「归档名」文件夹 / 解压到当前文件夹。
+DLL 运行时从同目录 `easyzip-cli.txt` / `easyzip-gui.txt` 读取 CLI / GUI 绝对路径。
 
-注册方式（无需管理员、无需 MSIX 签名）：
-- 4 个 CLSID 注册到 `HKCU\Software\Classes\CLSID\{...}\InprocServer32`，指向 DLL
-- `.zip` / `.7z` 的 4 个动词键写入 `ExplorerCommandHandler` = `{CLSID}`
-- DLL 运行时从同目录 `easyzip-cli.txt` / `easyzip-gui.txt` 读取 CLI / GUI 绝对路径
+注册链路（全部无需管理员）：
 
-验证：`CoCreateInstance(CLSID, IID_IExplorerCommand)` 返回 0x0，COM 激活与接口查询均成功。
-Explorer 已重启。请用户右键一个 .zip 目视确认是否出现在一级菜单。
+1. 证书：`shellext/build-msix.ps1` 用 `New-SelfSignedCertificate`
+   （`CN=RustZip Local Development`）自签，公钥导入 Root + TrustedPeople。
+   注意 **signtool 必须用 `/sha1 <指纹>` 指定证书**——`/n` 会匹配错证书并报
+   `SignerSign 0x8007 000b`；
+2. 打包：`makeappx pack`（staging → `build/EasyZip.ContextMenu.msix`）+ signtool 签名；
+3. 注册：`Add-AppxPackage -Path <msix> -ExternalLocation <staging>`，
+   完整流程跑 `shellext/build-msix.ps1`；装完改了清单必须升 `Version` 再重装；
+4. Explorer 重启后一级菜单生效；改动 staging 里的 txt 路径只需重启 Explorer。
 
-### 备选：Sparse MSIX（若 ExplorerCommandHandler 在 25H2 无效）
-
-MSIX 路线在本机受限：自签名证书 `Add-AppxPackage` 报 0x800B0109（证书链不受信任）。
-非管理员无法导入 LocalMachine\Root/TrustedPeople；CurrentUser\Root 导入后仍失败。
-若确需 MSIX，必须由管理员权限导入证书到 LocalMachine\TrustedPeople 后再 Add-AppxPackage。
-
-### 一键管理员安装（推荐给用户）
-
-`shellext/以管理员身份安装菜单.bat` —— 双击后自动请求 UAC 提权，然后：
-1. 导入 `build/easyzip-dev.cer` 到 LocalMachine 的 Root 与 TrustedPeople
-2. 清理之前 ExplorerCommandHandler 注册表方案（避免菜单重复）
-3. `Add-AppxPackage -Path build/EasyZip.ContextMenu.msix -ExternalLocation staging`
-4. 重启 Explorer
-
-结果写入 `shellext/install-admin.log`。
-
-当前设置页的「Win11 经典右键菜单」开关通过 HKCU CLSID 掩码让 Explorer 回退到经典菜单，从而让 EasyZip 的注册表动词进一级菜单。**该技巧在 Win11 25H2（build 26200）上可能已被微软屏蔽**；若开启并重启 Explorer 后仍显示在"显示更多选项"，则必须改用正统方案：
-
-**正统方案（IExplorerCommand + Sparse MSIX）**
-
-Windows 11 22H2+ 的现代右键菜单只接受带包身份的 `IExplorerCommand` COM 扩展，不接受裸注册表动词。步骤：
-
-1. 用 C++/MSVC 实现 `IExplorerCommand` COM DLL（`GetTitle` / `GetIcon` / `GetState` / `Invoke`），导出 `DllGetClassObject` / `DllCanUnloadNow`
-2. 编写 Sparse MSIX 清单（`AppxManifest.xml`）：`windows.fileExplorerContextMenus` 扩展 + `com:SurrogateServer`（进程外 dllhost，崩溃不影响 Explorer）
-3. 自签名证书（`New-SelfSignedCertificate` + 导入 TrustedPeople），用 `signtool.exe` 签 DLL 与 MSIX
-4. `makeappx.exe pack` 打包，`Add-AppxPackage -ExternalLocation` 注册，重启 Explorer
-
-工具链已具备（VS Build Tools 的 `cl.exe` + Windows SDK 的 `makeappx.exe`/`signtool.exe` 均已安装）。工作量约 2–3 天，且节后分发需要处理证书信任问题。
+**分发现状**：自 v1.0.0 起，签名后的 MSIX 已内置进 NSIS 安装包（`bundle.resources` +
+POSTINSTALL 跑 `register-msix.ps1`），卸载/重装自动恢复。在其他未导入证书的电脑上
+MSIX 注册失败会被静默容忍，退化为「显示更多选项」中的经典菜单；SignPath 正式证书
+接入后该退化路径消失。
 
 参考实现：`M2Team/NanaZip`（C++/WinRT 现代菜单）、`cjee21/IExplorerCommand-Examples`。
 

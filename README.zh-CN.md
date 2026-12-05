@@ -13,7 +13,7 @@
 
 [English](README.md) | 简体中文
 
-EasyZip 用 Rust + Tauri 2 构建：安装包约 3.9 MB、原生性能、不夹带浏览器运行时依赖（复用系统 WebView2）。
+EasyZip 用 Rust + Tauri 2 构建：安装包约 6.5 MB（已内置 Win11 一级右键菜单的 MSIX 组件）、原生性能、不夹带浏览器运行时依赖（复用系统 WebView2）。
 
 ## 截图
 
@@ -33,12 +33,13 @@ EasyZip 用 Rust + Tauri 2 构建：安装包约 3.9 MB、原生性能、不夹�
 
 - **格式支持**：ZIP / 7Z 完整读写（LZMA2、AES-256 加密、solid）；RAR4/RAR5 只读（官方 UnRAR 库，支持加密与多卷）；tar 全家桶只读解压（tar / tar.gz / tgz / tar.bz2 / tar.xz / tar.zst 等）；Zstandard（`.zst`）裸帧与 tar-in-zstd 双布局读写
 - **并行压缩**：大体积 ZIP 任务按文件多线程并行压缩，吃满多核；Zstandard 内置 `zstdmt` 多线程压缩
-- **嵌套归档浏览**：双击压缩包内部的压缩文件即可就地浏览（临时解包），关闭时自动返回外层归档
+- **嵌套归档浏览**：双击压缩包内部的压缩文件即可就地浏览（临时解包，内层包加密时支持输入密码），关闭时自动返回外层归档
+- **归档内文件名搜索**：浏览界面即时过滤，非空关键词跨全归档递归匹配（含子目录），键盘导航兼容
 - **分卷压缩**：7Z 分卷（`.7z.001/.002…`），与 7-Zip 完全兼容互通；解压时自动拼接、缺卷报错指明缺失卷名
-- **资源管理器集成**：Win11 右键一级菜单（MSIX 稀疏包）+ 经典右键动词，无需管理员权限
+- **资源管理器集成**：Win11 右键一级菜单（MSIX 稀疏包，**安装包已内置**，卸载/重装自动注册与恢复）+ 经典右键动词，无需管理员权限
 - **智能快捷操作**：资源管理器选中文件 → `Ctrl+C` → 按 `Ctrl+Alt+Z`，就地生成压缩包；压缩包则就地解压。全程无需打开窗口，常驻后台收纳至系统托盘。热键可在设置中自定义
 - **排除规则**：压缩时跳过 `node_modules`、`.git`、`*.log` 等任意 glob 模式（GUI 向导与 CLI `--exclude`）
-- **格式互转**：在归档浏览界面一键把包转换为 zip / 7z / tar… 等格式，CLI 亦有 `convert` 命令
+- **格式互转**：在归档浏览界面一键把包转换为 zip / 7z / tar… 等格式（带进度与取消），CLI 亦有 `convert` 命令（tar 系产物自动命名为 `.tar.zst` 等）
 - **SHA-256**：归档浏览顶栏一键计算当前包校验和并复制，CLI 提供 `hash` 命令
 - **Office 高保真预览**：docx / xlsx / pptx 双方案预览——内置快速渲染，或调用本机 Office/WPS 转 PDF 高保真呈现
 - **从压缩包复制文件**：浏览界面勾选条目 → 资源管理器直接 `Ctrl+V`
@@ -62,13 +63,13 @@ Windows 安装包通过 **SignPath Foundation** 的开源签名计划进行代�
 前置条件：Rust 1.93+、Node.js 22+、Windows 10/11 + WebView2。
 
 ```powershell
-# 一键出安装包（自动构建 CLI、打包 NSIS）
+# 一键出安装包（自动构建 CLI、打包 NSIS；产物约 6.5 MB）
 .\scripts\package.ps1
 
 # 或手动：
 cd apps/gui
 npm install
-npm run tauri build    # 产物在 src-tauri/target/release/bundle/nsis/
+npm run tauri build    # 产物在 <workspace-target>/release/bundle/nsis/
 ```
 
 开发模式与 CLI 示例：

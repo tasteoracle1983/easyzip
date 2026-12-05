@@ -13,7 +13,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-EasyZip is built with Rust + Tauri 2: about 3.9 MB installer, native performance, no bundled browser runtime (reuses the system WebView2).
+EasyZip is built with Rust + Tauri 2: about 6.5 MB installer (the Win11 top-level menu MSIX component is bundled), native performance, no bundled browser runtime (reuses the system WebView2).
 
 ## Screenshots
 
@@ -33,12 +33,13 @@ EasyZip is built with Rust + Tauri 2: about 3.9 MB installer, native performance
 
 - **Formats**: full ZIP / 7Z read &amp; write (LZMA2, AES-256 encryption, solid); RAR4/RAR5 read-only (official UnRAR library, encrypted and multi-volume supported); tar family extraction (tar / tar.gz / tgz / tar.bz2 / tar.xz / tar.zst…); Zstandard (`.zst`) both raw-frame and tar-in-zstd
 - **Parallel compression**: large ZIP tasks are compressed on all CPU cores (per-file parallel workers); Zstandard is built with `zstdmt` multithreading
-- **Nested archive browsing**: double-click a compressed file inside an archive to browse it in place (temp-extracted), close returns to the outer archive
+- **Nested archive browsing**: double-click a compressed file inside an archive to browse it in place (temp-extracted; encrypted inner archives prompt for their own password), close returns to the outer archive
+- **In-archive filename search**: instant filtering in the browser; a non-empty keyword is matched recursively across the whole archive, keyboard navigation included
 - **Split archives**: 7Z volumes (`.7z.001/.002…`), fully interoperable with 7-Zip; volumes are joined automatically on extraction and a missing volume is reported by name
-- **Explorer integration**: Win11 top-level context menu (MSIX sparse package) + classic verbs, no admin rights required
+- **Explorer integration**: Win11 top-level context menu (MSIX sparse package **bundled in the installer** — registration is automatic, so uninstall/reinstall keeps the menu) + classic verbs, no admin rights required
 - **Smart quick actions**: select files in Explorer → `Ctrl+C` → press `Ctrl+Alt+Z` to compress in place; an archive is extracted in place. No window needed — resident mode lives in the system tray. The hotkey is customizable in Settings
 - **Exclude patterns**: skip `node_modules`, `.git`, `*.log` and any glob when compressing (GUI wizard and CLI `--exclude`)
-- **Format conversion**: convert an archive between zip / 7z / tar… from the archive browser or with `cli convert`
+- **Format conversion**: convert an archive between zip / 7z / tar… from the archive browser (with progress and cancel) or with `cli convert` (tar outputs are named `.tar.zst` etc.)
 - **SHA-256**: compute the checksum of any archive from the browser toolbar or with `cli hash`
 - **High-fidelity Office preview**: docx / xlsx / pptx dual-path preview — built-in quick rendering, or convert to PDF via local Office/WPS for pixel-accurate layout
 - **Copy files out of an archive**: select entries in the browser → paste in Explorer with `Ctrl+V`
@@ -62,13 +63,13 @@ Windows installers are code-signed through the **SignPath Foundation** open-sour
 Prerequisites: Rust 1.93+, Node.js 22+, Windows 10/11 + WebView2.
 
 ```powershell
-# One-shot installer build (builds CLI, bundles NSIS)
+# One-shot installer build (builds CLI, bundles NSIS; ~6.5 MB)
 .\scripts\package.ps1
 
 # Or manually:
 cd apps/gui
 npm install
-npm run tauri build    # output in src-tauri/target/release/bundle/nsis/
+npm run tauri build    # output in <workspace-target>/release/bundle/nsis/
 ```
 
 Development mode and CLI examples:
