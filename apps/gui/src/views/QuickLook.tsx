@@ -295,8 +295,9 @@ export default function QuickLook({
   }, [fidelity?.status, fidelity?.status === "ready" ? fidelity.url : "", pdfPage, zoom]);
   useEffect(() => {
     if (data.kind !== "office" || !data.data_url) return;
-    // 快速层可用（或解析中）时跳过重量级 JS 解析，失败/不支持时才走富渲染 + 文本兜底
-    if (quickEligible && quickState !== "fail") return;
+    // 快速层可用（或解析中）且用户停在快速层时跳过重量级 JS 解析；
+    // 失败/不支持/用户手动切到富文本时才走富渲染 + 文本兜底
+    if (quickEligible && quickState !== "fail" && officeMode !== "rich") return;
     let cancelled = false;
     // 富预览：docx → docx-preview；xlsx → SheetJS 表格；其余（pptx 等）回落文本
     void (async () => {
@@ -328,7 +329,7 @@ export default function QuickLook({
       if (!cancelled) setOffice({ text: "", thumb: null });
     });
     return () => { cancelled = true; };
-  }, [data.kind, data.data_url, ext, quickEligible, quickState]);
+  }, [data.kind, data.data_url, ext, quickEligible, quickState, officeMode]);
 
   // docx：富渲染到容器（分页 / 样式 / 表格 / 图片 / 页眉页脚）
   useEffect(() => {
