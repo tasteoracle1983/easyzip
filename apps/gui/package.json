@@ -20,7 +20,7 @@
     "jszip": "^3.10.2",
     "liteofd": "^0.5.3",
     "marked": "^18.3.0",
-    "pdfjs-dist": "3.11.174",
+    "pdfjs-dist": "^6.5.438",
     "prismjs": "^1.30.0",
     "react": "^18",
     "react-dom": "^18",

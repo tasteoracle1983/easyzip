@@ -23,7 +23,7 @@ const LiteOfd: new () => {
   }
   throw new Error("liteofd: 未找到 LiteOfd 构造器");
 })();
-import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.js?raw";
+import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?raw";
 import Prism from "prismjs";
 import "prismjs/components/prism-javascript";
 import "prismjs/components/prism-typescript";
@@ -56,6 +56,14 @@ function ensurePdfWorker() {
   pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
   pdfWorkerReady = true;
 }
+
+// 非嵌入式 CJK 字体（如数电票 PDF 的 STSong-Light）与标准字体需要 CMap/字体资源，
+// 缺失时 pdf.js 会静默丢弃整段文本（发票数据全部不渲染）。资源随前端打包在 public/pjs6。
+const PDF_FONT_RESOURCES = {
+  cMapUrl: "/pjs6/cmaps/",
+  cMapPacked: true,
+  standardFontDataUrl: "/pjs6/standard_fonts/",
+};
 
 const EXT_LANG: Record<string, string> = {
   js: "javascript", jsx: "jsx", ts: "typescript", tsx: "tsx", mjs: "javascript",
@@ -281,7 +289,7 @@ export default function QuickLook({
         const res = await fetch(pdfUrl);
         if (cancelled) return;
         const bytes = new Uint8Array(await res.arrayBuffer());
-        const loading = pdfjs.getDocument({ data: bytes });
+        const loading = pdfjs.getDocument({ data: bytes, ...PDF_FONT_RESOURCES });
         task = loading;
         const doc = await loading.promise;
         if (cancelled) return;
@@ -300,7 +308,7 @@ export default function QuickLook({
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        await page.render({ canvasContext: ctx, viewport }).promise;
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
       } catch (e) {
         if (!cancelled) setPdfError(String(e));
       }
@@ -413,7 +421,7 @@ export default function QuickLook({
       try {
         ensurePdfWorker();
         const bytes = await dataUrlBytes(data.data_url!);
-        const loading = pdfjs.getDocument({ data: bytes });
+        const loading = pdfjs.getDocument({ data: bytes, ...PDF_FONT_RESOURCES });
         task = loading;
         const doc = await loading.promise;
         if (cancelled) return;
@@ -433,7 +441,7 @@ export default function QuickLook({
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        await page.render({ canvasContext: ctx, viewport }).promise;
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
       } catch (e) {
         if (!cancelled) setPdfError(String(e));
       }
