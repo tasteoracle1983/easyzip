@@ -6,6 +6,8 @@ import JSZip from "jszip";
 import { renderAsync } from "docx-preview";
 import * as XLSX from "xlsx";
 import * as pdfjs from "pdfjs-dist";
+import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from "@aiden0z/pptx-renderer";
+import { ofd as ofdLib } from "ofd.js";
 // worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
 import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.js?raw";
 import Prism from "prismjs";
@@ -81,6 +83,7 @@ const QUICK_EXTS = new Set(["docx", "xlsx", "pptx"]);
 type OfficeRich =
   | { kind: "docx" }
   | { kind: "xlsx"; sheets: { name: string; html: string }[] }
+  | { kind: "pptx" }
   | { kind: "fallback" };
 
 /** docx / xlsx / pptx 的轻量预览：提取封面缩略图 + OOXML 文本 */
@@ -185,11 +188,11 @@ export default function QuickLook({
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfPages, setPdfPages] = useState(0);
   const [pdfError, setPdfError] = useState<string | null>(null);
-  const [ofdPage, setOfdPage] = useState(1);
   const [ofdPages, setOfdPages] = useState(0);
   const [ofdError, setOfdError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const ofdCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ofdViewerRef = useRef<HTMLDivElement | null>(null);
+  const pptxRichRef = useRef<HTMLDivElement | null>(null);
   const ext = data.name.split(".").pop()?.toLowerCase() ?? "";
 
   useEffect(() => {
@@ -203,7 +206,6 @@ export default function QuickLook({
     setPdfPage(1);
     setPdfPages(0);
     setPdfError(null);
-    setOfdPage(1);
     setOfdPages(0);
     setOfdError(null);
   }, [data.name, data.data_url]);
@@ -315,6 +317,8 @@ export default function QuickLook({
           });
           setSheetIdx(0);
           setRich({ kind: "xlsx", sheets });
+        } else if (ext === "pptx") {
+          setRich({ kind: "pptx" });
         } else {
           setRich({ kind: "fallback" });
         }
@@ -354,6 +358,34 @@ export default function QuickLook({
       }
     })();
     return () => { cancelled = true; };
+  }, [data.kind, data.data_url, ext, rich?.kind]);
+
+  // pptx：富文本层，PptxViewer 近真渲染（形状/表格/图表/背景/CJK，自带 zip 限额防护）
+  useEffect(() => {
+    if (data.kind !== "office" || ext !== "pptx" || rich?.kind !== "pptx" || !data.data_url) return;
+    let cancelled = false;
+    let viewer: { destroy: () => void } | null = null;
+    void (async () => {
+      try {
+        const bytes = await dataUrlBytes(data.data_url!);
+        const container = pptxRichRef.current;
+        if (cancelled || !container) return;
+        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        viewer = await PptxViewer.open(buf, container, {
+          zipLimits: RECOMMENDED_ZIP_LIMITS,
+          externalMedia: "block",
+          lazySlides: true,
+          lazyMedia: true,
+          listOptions: { windowed: true, initialSlides: 4, batchSize: 8 },
+        });
+      } catch (e) {
+        if (!cancelled) setRich({ kind: "fallback" });
+      }
+    })();
+    return () => {
+      cancelled = true;
+      try { viewer?.destroy(); } catch { /* ignore */ }
+    };
   }, [data.kind, data.data_url, ext, rich?.kind]);
 
   // PDF：用 pdf.js 把当前页画到 canvas（WebView2 不带 PDF 插件，<object> 显示空白）
@@ -397,105 +429,45 @@ export default function QuickLook({
     };
   }, [data.kind, data.data_url, pdfPage, zoom]);
 
-  // OFD：版式文档，解析 zip 内的 Content.xml，把文字/图片按坐标画到 canvas
+  // OFD：版式文档，ofd.js 纯前端渲染（矢量路径/图章/签章/渐变全支持），一次渲染全部页
   useEffect(() => {
     if (data.kind !== "ofd" || !data.data_url) return;
     let cancelled = false;
     setOfdError(null);
     void (async () => {
       try {
-        const zip = await JSZip.loadAsync(await dataUrlBytes(data.data_url!));
-        const pages = Object.keys(zip.files)
-          .filter((n) => /^Doc_\d+\/Pages\/Page_\d+\/Content\.xml$/i.test(n))
-          .sort((a, b) => {
-            const na = Number(a.match(/Page_(\d+)/i)?.[1] ?? 0);
-            const nb = Number(b.match(/Page_(\d+)/i)?.[1] ?? 0);
-            return na - nb;
-          });
-        if (!pages.length) throw new Error(t("preview.ofdNoPages"));
+        const bytes = await dataUrlBytes(data.data_url!);
         if (cancelled) return;
-        setOfdPages(pages.length);
-
-        // 资源 ID → 图片路径
-        const media = new Map<string, string>();
-        for (const name of Object.keys(zip.files)) {
-          if (!/DocRes\.xml$/i.test(name)) continue;
-          const resXml = await zip.file(name)!.async("string");
-          const base = name.replace(/[^/]+$/, "");
-          for (const m of resXml.matchAll(/<ofd:MultiMedia\b([^>]*)>([\s\S]*?)<\/ofd:MultiMedia>/g)) {
-            const id = m[1].match(/ID="([^"]+)"/)?.[1];
-            const file = m[2].match(/<ofd:MediaFile>([\s\S]*?)<\/ofd:MediaFile>/)?.[1]?.trim();
-            if (id && file) media.set(id, (base + "Res/" + file).replace(/\/+/g, "/"));
-          }
-        }
-
-        const xml = await zip.file(pages[Math.min(ofdPage, pages.length) - 1])!.async("string");
-        if (cancelled || !ofdCanvasRef.current) return;
-        const canvas = ofdCanvasRef.current;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-
-        // 页面物理尺寸：OFD 单位为 mm
-        const phys = xml.match(/<ofd:PhysicalBox>([^<]+)<\/ofd:PhysicalBox>/)?.[1]?.trim().split(/\s+/).map(Number);
-        const pw = phys && phys.length === 4 ? phys[2] : 210;
-        const ph = phys && phys.length === 4 ? phys[3] : 297;
-        const scale = 3.2; // px per mm
-        const W = Math.round(pw * scale), H = Math.round(ph * scale);
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-        canvas.width = W * dpr; canvas.height = H * dpr;
-        canvas.style.width = W + "px"; canvas.style.height = H + "px";
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
-        // OFD 原点在左下，canvas 在左上：翻转 y
-        const cy = (y: number, h = 0) => (ph - y - h) * scale;
-
-        // 图片
-        for (const m of xml.matchAll(/<ofd:ImageObject\b([^>]*)\/>/g)) {
-          const attrs = m[1];
-          const rid = attrs.match(/ResourceID="([^"]+)"/)?.[1];
-          const box = attrs.match(/Boundary="([^"]+)"/)?.[1]?.trim().split(/\s+/).map(Number);
-          const file = rid ? media.get(rid) : undefined;
-          if (!box || box.length !== 4 || !file || !zip.file(file)) continue;
-          try {
-            const bytes = await zip.file(file)!.async("uint8array");
-            const copy = new Uint8Array(bytes.byteLength);
-            copy.set(bytes);
-            const blob = new Blob([copy], { type: "image/png" });
-            const url = URL.createObjectURL(blob);
-            const img = new Image();
-            await new Promise<void>((resolve) => {
-              img.onload = () => resolve();
-              img.onerror = () => resolve();
-              img.src = url;
-            });
-            ctx.drawImage(img, box[0] * scale, cy(box[1], box[3]), box[2] * scale, box[3] * scale);
-            URL.revokeObjectURL(url);
-          } catch { /* 忽略单张图片失败 */ }
-        }
-
-        // 文本
-        ctx.fillStyle = "#111";
-        for (const obj of xml.matchAll(/<ofd:TextObject\b([^>]*)>([\s\S]*?)<\/ofd:TextObject>/g)) {
-          const attrs = obj[1];
-          const box = attrs.match(/Boundary="([^"]+)"/)?.[1]?.trim().split(/\s+/).map(Number);
-          const size = Number(attrs.match(/Size="([^"]+)"/)?.[1] ?? 3.5);
-          if (!box || box.length !== 4) continue;
-          const color = obj[2].match(/<ofd:FillColor Value="([^"]+)"/)?.[1]?.trim().split(/\s+/).map(Number);
-          if (color && color.length === 3) ctx.fillStyle = `rgb(${color[0]},${color[1]},${color[2]})`;
-          else ctx.fillStyle = "#111";
-          ctx.font = `${Math.max(6, size * scale)}px "Microsoft YaHei", sans-serif`;
-          ctx.textBaseline = "top";
-          const texts = [...obj[2].matchAll(/<ofd:TextCode\b[^>]*>([\s\S]*?)<\/ofd:TextCode>/g)]
-            .map((m) => m[1]).join("");
-          if (texts) ctx.fillText(texts, box[0] * scale, cy(box[1] + box[3]) - size * scale * 0.2);
-        }
-        ctx.fillStyle = "#111";
+        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        await new Promise<void>((resolve, reject) => {
+          ofdLib.parseOfdDocument({
+            ofd: buf,
+            success: () => {
+              try {
+                if (cancelled) { resolve(); return; }
+                const divs = ofdLib.renderOfd(0, 760);
+                if (!divs?.length) { reject(new Error(t("preview.ofdNoPages"))); return; }
+                const container = ofdViewerRef.current;
+                if (!container) { resolve(); return; }
+                container.innerHTML = "";
+                for (const d of divs) {
+                  d.style.display = "block";
+                  d.style.margin = "0 auto 16px";
+                  container.appendChild(d);
+                }
+                setOfdPages(divs.length);
+                resolve();
+              } catch (e) { reject(e); }
+            },
+            fail: (err) => reject(err instanceof Error ? err : new Error(String(err))),
+          });
+        });
       } catch (e) {
-        if (!cancelled) setOfdError(String(e));
+        if (!cancelled) setOfdError(e instanceof Error ? e.message : String(e));
       }
     })();
     return () => { cancelled = true; };
-  }, [data.kind, data.data_url, ofdPage]);
+  }, [data.kind, data.data_url]);
 
   const markdownHtml = useMemo(() => {
     if (data.kind !== "text" || !isMarkdown(data.name) || !data.text) return "";
@@ -776,18 +748,12 @@ export default function QuickLook({
       return (
         <div className="flex h-full w-full flex-col items-center gap-2">
           <div className="flex shrink-0 items-center gap-3 text-[12px] text-muted">
-            <button
-              className="rounded px-2 py-1 hover:bg-[var(--surface-2)] disabled:opacity-40"
-              disabled={ofdPage <= 1}
-              onClick={() => setOfdPage((p) => Math.max(1, p - 1))}
-            >‹</button>
-            <span>{ofdPage}{ofdPages > 0 ? ` / ${ofdPages}` : ""}</span>
-            <button
-              className="rounded px-2 py-1 hover:bg-[var(--surface-2)] disabled:opacity-40"
-              disabled={ofdPages > 0 && ofdPage >= ofdPages}
-              onClick={() => setOfdPage((p) => p + 1)}
-            >›</button>
+            <span>{ofdPages > 0 ? `${ofdPages} 页` : ""}</span>
             <span className="text-faint">{Math.round(zoom * 100)}%</span>
+            <button
+              className="rounded px-2 py-1 hover:bg-[var(--surface-2)]"
+              onClick={() => setZoom(1)}
+            >重置</button>
           </div>
           {ofdError ? (
             <div className="flex flex-col items-center gap-3 py-16 text-center">
@@ -799,10 +765,10 @@ export default function QuickLook({
             </div>
           ) : (
             <div className="min-h-0 w-full flex-1 overflow-auto rounded-lg bg-[var(--surface)]">
-              <canvas
-                ref={ofdCanvasRef}
-                className="mx-auto block ring-1 ring-line"
-                style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
+              <div
+                ref={ofdViewerRef}
+                className="mx-auto flex w-fit flex-col py-3"
+                style={{ zoom }}
               />
             </div>
           )}
@@ -887,6 +853,13 @@ export default function QuickLook({
               className="xlsx-view min-h-0 w-full overflow-auto rounded-lg bg-white ring-1 ring-line"
               dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(s.html) }}
             />
+          </div>
+        );
+      }
+      if (rich?.kind === "pptx") {
+        return (
+          <div className="min-h-full w-full px-6 py-5">
+            <div ref={pptxRichRef} className="mx-auto w-full max-w-[900px]" />
           </div>
         );
       }
