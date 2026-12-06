@@ -79,6 +79,10 @@ const zh: Record<string, string> = {
   "preview.metaTitle": "标题：{v}",
   "preview.metaAuthor": "作者：{v}",
   "preview.pptxEmpty": "（此演示文稿没有幻灯片内容）",
+  "preview.mode.quick": "快速",
+  "preview.mode.rich": "富文本",
+  "preview.xlsxTruncated": "表格较大，仅显示部分行列",
+  "preview.imagePlaceholder": "图片",
   "preview.ofdNoPages": "未找到 OFD 页面内容",
 
   "browse.dropAddHint": "松开以添加文件到当前文件夹",
@@ -268,6 +272,10 @@ const en: Record<string, string> = {
   "preview.metaTitle": "Title: {v}",
   "preview.metaAuthor": "Author: {v}",
   "preview.pptxEmpty": "(This presentation has no slide content)",
+  "preview.mode.quick": "Quick",
+  "preview.mode.rich": "Rich",
+  "preview.xlsxTruncated": "Large sheet; showing partial rows and columns",
+  "preview.imagePlaceholder": "Image",
   "preview.ofdNoPages": "No OFD page content found",
 
   "browse.dropAddHint": "Release to add files to current folder",

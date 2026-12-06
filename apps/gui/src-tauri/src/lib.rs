@@ -369,6 +369,39 @@ async fn office_fidelity_preview(source: String, name: String) -> Result<Fidelit
         .map_err(|e| e.to_string())?
 }
 
+/// Office 原生秒开预览：对 staging 落盘文件做 Rust 纯解析（docx/xlsx/pptx），
+/// 返回结构化 JSON。加密/旧格式/损坏/超限返回 Err，由前端降级到富渲染或高保真层。
+#[tauri::command]
+async fn quick_office_preview(source: String, name: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ext = Path::new(&name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "docx" | "xlsx" | "pptx") {
+            return Err("quick.unsupported".to_string());
+        }
+        let path = Path::new(&source);
+        if !path.exists() {
+            return Err(core_i18n::tr("preview.stale").to_string());
+        }
+        core_formats::read_office(path, &ext)
+            .map(|doc| serde_json::to_value(doc).unwrap_or_default())
+            .map_err(|e| match e {
+                core_formats::OfficeError::Protected => {
+                    core_i18n::tr("quick.protected").to_string()
+                }
+                core_formats::OfficeError::TooLarge => core_i18n::tr("quick.toolarge").to_string(),
+                core_formats::OfficeError::Malformed => {
+                    core_i18n::tr("quick.malformed").to_string()
+                }
+                other => other.to_string(),
+            })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String> {
     use std::hash::{Hash, Hasher};
 
@@ -2553,6 +2586,7 @@ pub fn run() {
             open_entry,
             preview_entry,
             office_fidelity_preview,
+            quick_office_preview,
             add_entries,
             remove_entries,
             clip_usage,

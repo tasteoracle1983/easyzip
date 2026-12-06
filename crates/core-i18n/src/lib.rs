@@ -267,6 +267,16 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         (Lang::EnUs, "fidelity.unknown_err") => "Unknown error",
         (Lang::ZhCn, "preview.err.no_file_name") => "无法取得文件名：{p}",
         (Lang::EnUs, "preview.err.no_file_name") => "Cannot get file name: {p}",
+        (Lang::ZhCn, "quick.protected") => "文件已加密或为旧版二进制 Office 格式，改用高保真预览",
+        (Lang::EnUs, "quick.protected") => {
+            "File is encrypted or a legacy binary Office file; falling back to high-fidelity"
+        }
+        (Lang::ZhCn, "quick.toolarge") => "文件过大，已跳过快速解析，改用高保真预览",
+        (Lang::EnUs, "quick.toolarge") => {
+            "File too large for quick parse; falling back to high-fidelity"
+        }
+        (Lang::ZhCn, "quick.malformed") => "文件结构异常，改用高保真预览",
+        (Lang::EnUs, "quick.malformed") => "Malformed file; falling back to high-fidelity",
         (Lang::ZhCn, "err.gui_launch_failed") => "EasyZip GUI 启动失败",
         (Lang::EnUs, "err.gui_launch_failed") => "EasyZip GUI failed to start",
 

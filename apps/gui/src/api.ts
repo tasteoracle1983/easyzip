@@ -33,6 +33,32 @@ export type FidelityResult = {
   cached: boolean;
 };
 
+// —— Office 原生秒开层（Rust core-formats 结构化 JSON）——
+export type QuickSpan = { text: string; bold?: boolean; italic?: boolean };
+
+export type QuickBlock =
+  | { type: "Heading"; level: number; spans: QuickSpan[] }
+  | { type: "Paragraph"; spans: QuickSpan[] }
+  | { type: "ListItem"; depth: number; spans: QuickSpan[] }
+  | { type: "Table"; rows: string[][] }
+  | { type: "PageBreak" }
+  | { type: "Image" };
+
+export type QuickSheet = {
+  name: string;
+  rows: { text: string; numeric?: boolean }[][];
+  more_rows: boolean;
+  more_cols: boolean;
+  truncated: boolean;
+};
+
+export type QuickSlide = { title: string; lines: [number, string][] };
+
+export type QuickOfficeDoc =
+  | { kind: "docx"; blocks: QuickBlock[]; truncated: boolean }
+  | { kind: "xlsx"; sheets: QuickSheet[] }
+  | { kind: "pptx"; slides: QuickSlide[]; thumbnail: string; thumbnail_is_png: boolean };
+
 export type TaskStatus = "running" | "done" | "failed";
 
 export type TaskUpdate = {
@@ -112,6 +138,8 @@ export const api = {
     invoke<PreviewData>("preview_entry", { archive, entry, password: password ?? null }),
   officeFidelity: (source: string, name: string) =>
     invoke<FidelityResult>("office_fidelity_preview", { source, name }),
+  quickOfficePreview: (source: string, name: string) =>
+    invoke<QuickOfficeDoc>("quick_office_preview", { source, name }),
   openEntry: (archive: string, entry: string, password?: string | null) =>
     invoke<void>("open_entry", { archive, entry, password: password ?? null }),
   addEntries: (archive: string, paths: string[], prefix: string, password?: string | null) =>
