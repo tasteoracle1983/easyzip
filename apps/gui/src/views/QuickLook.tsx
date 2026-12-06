@@ -13,6 +13,8 @@ import * as liteofdNs from "liteofd";// worker 内联为字符串再转 Blob URL
 const LiteOfd: new () => {
   parse(file: File | ArrayBuffer | string): Promise<unknown>;
   render(pageRenderOption?: unknown, style?: string): HTMLElement[];
+  /** 文本选择层开关；默认 true，与矢量字形叠加会产生重影，预览场景关闭 */
+  renderTextLayer?: boolean;
 } = (() => {
   const ns = liteofdNs as unknown as Record<string, unknown>;
   const candidates = [ns?.default && (ns.default as Record<string, unknown>)?.LiteOfd, ns?.LiteOfd, ns?.default];
@@ -452,6 +454,8 @@ export default function QuickLook({
         if (cancelled) return;
         const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
         const liteOfd = new LiteOfd();
+        // 关闭文本选择层：默认开启时 HTML 文本叠加在矢量字形上产生重影
+        liteOfd.renderTextLayer = false;
         await liteOfd.parse(buf);
         if (cancelled) return;
         const container = ofdViewerRef.current;
