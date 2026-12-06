@@ -41,7 +41,7 @@ function isDirEntry(e: Entry): boolean {
 /** 扩展名语法高亮式着色：颜色随主题 code 变量走，10 套主题自动适配 */
 const EXT_COLOR_RULES: [RegExp, string][] = [
   [/\.(zip|7z|rar|tar|gz|xz|bz2)$/i, "var(--brand)"],
-  [/\.(pdf|docx?|pptx?|ofd)$/i, "var(--code-function)"],
+  [/\.(pdf|docx?|pptx?)$/i, "var(--code-function)"],
   [/\.(xlsx?|csv|numbers)$/i, "var(--accent)"],
   [/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i, "var(--code-number)"],
   [/\.(rs|py|js|ts|tsx|jsx|json|html?|css|c|cpp|h|java|go|md|txt|log|ini|toml|ya?ml)$/i, "var(--code-keyword)"],

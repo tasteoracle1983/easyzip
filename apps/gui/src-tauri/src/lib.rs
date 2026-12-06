@@ -148,7 +148,6 @@ fn preview_kind(ext: &str) -> &'static str {
         "mp3" | "wav" | "ogg" | "oga" | "flac" | "m4a" => "audio",
         "pdf" => "pdf",
         "docx" | "xlsx" | "pptx" => "office",
-        "ofd" => "ofd",
         "txt" | "md" | "markdown" | "rs" | "py" | "js" | "jsx" | "ts" | "tsx" | "json"
         | "jsonc" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "csv" | "log" | "xml"
         | "html" | "htm" | "css" | "scss" | "sh" | "bat" | "ps1" | "c" | "h" | "cpp" | "hpp"

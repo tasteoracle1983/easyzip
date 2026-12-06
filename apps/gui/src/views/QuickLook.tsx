@@ -6,22 +6,6 @@ import JSZip from "jszip";
 import { renderAsync } from "docx-preview";
 import * as pdfjs from "pdfjs-dist";
 import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from "@aiden0z/pptx-renderer";
-import * as liteofdNs from "liteofd";// worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
-// liteofd dist 是 webpack UMD（module.exports=命名空间对象），不同打包互操作下类可能在
-// ns.default.LiteOfd / ns.LiteOfd / ns.default（直接是类）三种位置，做一次归一化
-const LiteOfd: new () => {
-  parse(file: File | ArrayBuffer | string): Promise<unknown>;
-  render(pageRenderOption?: unknown, style?: string): HTMLElement[];
-  /** 文本选择层开关；默认 true，与矢量字形叠加会产生重影，预览场景关闭 */
-  renderTextLayer?: boolean;
-} = (() => {
-  const ns = liteofdNs as unknown as Record<string, unknown>;
-  const candidates = [ns?.default && (ns.default as Record<string, unknown>)?.LiteOfd, ns?.LiteOfd, ns?.default];
-  for (const c of candidates) {
-    if (typeof c === "function") return c as typeof LiteOfd;
-  }
-  throw new Error("liteofd: 未找到 LiteOfd 构造器");
-})();
 import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?raw";
 import Prism from "prismjs";
 import "prismjs/components/prism-javascript";
@@ -42,7 +26,6 @@ import "prismjs/components/prism-markdown";
 import "prismjs/components/prism-bash";
 import "prismjs/themes/prism.css";
 import type { PreviewData, QuickOfficeDoc } from "../api";
-import { overlayOfdStampAnnots } from "../ofdStamps";
 import { api, humanSize } from "../api";
 import { t } from "../i18n";
 import { Icon } from "../ui";
@@ -202,10 +185,7 @@ export default function QuickLook({
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfPages, setPdfPages] = useState(0);
   const [pdfError, setPdfError] = useState<string | null>(null);
-  const [ofdPages, setOfdPages] = useState(0);
-  const [ofdError, setOfdError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const ofdViewerRef = useRef<HTMLDivElement | null>(null);
   const pptxRichRef = useRef<HTMLDivElement | null>(null);
   const ext = data.name.split(".").pop()?.toLowerCase() ?? "";
 
@@ -218,8 +198,6 @@ export default function QuickLook({
     setPdfPage(1);
     setPdfPages(0);
     setPdfError(null);
-    setOfdPages(0);
-    setOfdError(null);
   }, [data.name, data.data_url]);
 
   const quickEligible = data.kind === "office" && QUICK_EXTS.has(ext) && !!data.staging_path;
@@ -374,43 +352,6 @@ export default function QuickLook({
       try { task?.destroy(); } catch { /* ignore */ }
     };
   }, [data.kind, data.data_url, pdfPage, zoom]);
-
-  // OFD：版式文档，liteofd 纯前端渲染（SVG+canvas，矢量/图章/签章，无授权 WASM），一次渲染全部页
-  useEffect(() => {
-    if (data.kind !== "ofd" || !data.data_url) return;
-    let cancelled = false;
-    setOfdError(null);
-    void (async () => {
-      try {
-        const bytes = await dataUrlBytes(data.data_url!);
-        if (cancelled) return;
-        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-        const liteOfd = new LiteOfd();
-        // 关闭文本选择层：默认开启时 HTML 文本叠加在矢量字形上产生重影
-        liteOfd.renderTextLayer = false;
-        await liteOfd.parse(buf);
-        if (cancelled) return;
-        const container = ofdViewerRef.current;
-        if (!container) return;
-        container.innerHTML = "";
-        const ofdDiv = liteOfd.render(undefined, "background-color: #fff;");
-        const divs = Array.isArray(ofdDiv) ? ofdDiv : ofdDiv ? [ofdDiv] : [];
-        if (divs.length === 0) { throw new Error(t("preview.ofdNoPages")); }
-        for (const d of divs) {
-          d.style.display = "block";
-          d.style.margin = "0 auto 16px";
-          container.appendChild(d);
-        }
-        const pages = divs.length || container.querySelectorAll("[data-page-number], .ofd-page").length || 1;
-        setOfdPages(pages);
-        // liteofd 不渲染注释层（发票监制章等 Stamp 注释），自行解析叠加
-        await overlayOfdStampAnnots(bytes, divs);
-      } catch (e) {
-        if (!cancelled) setOfdError(e instanceof Error ? e.message : String(e));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [data.kind, data.data_url]);
 
   const markdownHtml = useMemo(() => {
     if (data.kind !== "text" || !isMarkdown(data.name) || !data.text) return "";
@@ -597,37 +538,6 @@ export default function QuickLook({
     }
     if (data.kind === "pdf" && data.data_url) {
       return pdfViewerUi;
-    }
-    if (data.kind === "ofd" && data.data_url) {
-      return (
-        <div className="flex h-full w-full flex-col items-center gap-2">
-          <div className="flex shrink-0 items-center gap-3 text-[12px] text-muted">
-            <span>{ofdPages > 0 ? `${ofdPages} 页` : ""}</span>
-            <span className="text-faint">{Math.round(zoom * 100)}%</span>
-            <button
-              className="rounded px-2 py-1 hover:bg-[var(--surface-2)]"
-              onClick={() => setZoom(1)}
-            >重置</button>
-          </div>
-          {ofdError ? (
-            <div className="flex flex-col items-center gap-3 py-16 text-center">
-              <p className="text-[12.5px] text-muted">{t("preview.ofdFailed")}</p>
-              <p className="max-w-[520px] break-all text-[11px] text-faint">{ofdError}</p>
-              <button className="rounded-lg bg-brand px-3 py-1.5 text-[12px] text-white" onClick={onOpenDefault}>
-                {t("browse.openEntry")}
-              </button>
-            </div>
-          ) : (
-            <div className="min-h-0 w-full flex-1 overflow-auto rounded-lg bg-[var(--surface)]">
-              <div
-                ref={ofdViewerRef}
-                className="mx-auto flex w-fit flex-col py-3"
-                style={{ zoom }}
-              />
-            </div>
-          )}
-        </div>
-      );
     }
     if (data.kind === "office") {
       // xlsx：Rust 快速层秒开（多 sheet + 样式）；解析中显示 loading，失败回落文本兜底
