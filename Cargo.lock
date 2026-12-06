@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "core-archive"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bzip2 0.5.2",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "core-clipboard"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "core-archive",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "core-context"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "core-i18n",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "core-formats"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "quick-xml 0.37.5",
  "serde",
@@ -841,14 +841,14 @@ dependencies = [
 
 [[package]]
 name = "core-i18n"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "core-security"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1239,7 +1239,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "easyzip-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "easyzip-gui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "core-archive",
