@@ -7,12 +7,7 @@ import { renderAsync } from "docx-preview";
 import * as XLSX from "xlsx";
 import * as pdfjs from "pdfjs-dist";
 import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from "@aiden0z/pptx-renderer";
-import ofdModule from "ofd.js";
-// UMD 互操作兜底：打包器可能给 default 或保留命名空间结构
-const ofdLib = ((ofdModule as unknown as { default?: unknown; ofd?: unknown }).default ??
-  (ofdModule as unknown as { ofd?: unknown }).ofd ??
-  ofdModule) as typeof ofdModule;
-// worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
+import LiteOfd from "liteofd";// worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
 import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.js?raw";
 import Prism from "prismjs";
 import "prismjs/components/prism-javascript";
@@ -433,7 +428,7 @@ export default function QuickLook({
     };
   }, [data.kind, data.data_url, pdfPage, zoom]);
 
-  // OFD：版式文档，ofd.js 纯前端渲染（矢量路径/图章/签章/渐变全支持），一次渲染全部页
+  // OFD：版式文档，liteofd 纯前端渲染（SVG+canvas，矢量/图章/签章，无授权 WASM），一次渲染全部页
   useEffect(() => {
     if (data.kind !== "ofd" || !data.data_url) return;
     let cancelled = false;
@@ -443,29 +438,18 @@ export default function QuickLook({
         const bytes = await dataUrlBytes(data.data_url!);
         if (cancelled) return;
         const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-        await new Promise<void>((resolve, reject) => {
-          ofdLib.parseOfdDocument({
-            ofd: buf,
-            success: () => {
-              try {
-                if (cancelled) { resolve(); return; }
-                const divs = ofdLib.renderOfd(0, 760);
-                if (!divs?.length) { reject(new Error(t("preview.ofdNoPages"))); return; }
-                const container = ofdViewerRef.current;
-                if (!container) { resolve(); return; }
-                container.innerHTML = "";
-                for (const d of divs) {
-                  d.style.display = "block";
-                  d.style.margin = "0 auto 16px";
-                  container.appendChild(d);
-                }
-                setOfdPages(divs.length);
-                resolve();
-              } catch (e) { reject(e); }
-            },
-            fail: (err) => reject(err instanceof Error ? err : new Error(String(err))),
-          });
-        });
+        const liteOfd = new LiteOfd();
+        await liteOfd.parse(buf);
+        if (cancelled) return;
+        const container = ofdViewerRef.current;
+        if (!container) return;
+        container.innerHTML = "";
+        const ofdDiv = liteOfd.render(undefined, "background-color: #fff;");
+        if (!ofdDiv) { throw new Error(t("preview.ofdNoPages")); }
+        ofdDiv.style.margin = "0 auto";
+        container.appendChild(ofdDiv);
+        const pages = container.querySelectorAll("[data-page-number], .ofd-page").length || 1;
+        setOfdPages(pages);
       } catch (e) {
         if (!cancelled) setOfdError(e instanceof Error ? e.message : String(e));
       }
