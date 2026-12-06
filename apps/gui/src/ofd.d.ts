@@ -6,12 +6,15 @@ declare module "ofd.js" {
     success: (res: unknown) => void;
     fail: (err: unknown) => void;
   }
-  export const ofd: {
+  export interface OfdLib {
     /** 解析 OFD 文件（异步，结果通过 success 回调交付） */
     parseOfdDocument(opts: ParseOfdOptions): void;
     /** 渲染整份文档所有页，返回 DOM 元素数组（SVG+canvas） */
     renderOfd(documentIndex: number, width?: number): HTMLElement[];
     /** 渲染指定页 */
     renderOfdByIndex(documentIndex: number, pageIndex: number, width?: number): HTMLElement;
-  };
+  }
+  /** UMD 导出：module.exports 直接挂 parseOfdDocument 等命名导出 */
+  const ofdLib: OfdLib;
+  export default ofdLib;
 }

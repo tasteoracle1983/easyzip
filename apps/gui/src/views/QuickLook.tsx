@@ -7,7 +7,11 @@ import { renderAsync } from "docx-preview";
 import * as XLSX from "xlsx";
 import * as pdfjs from "pdfjs-dist";
 import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from "@aiden0z/pptx-renderer";
-import { ofd as ofdLib } from "ofd.js";
+import ofdModule from "ofd.js";
+// UMD 互操作兜底：打包器可能给 default 或保留命名空间结构
+const ofdLib = ((ofdModule as unknown as { default?: unknown; ofd?: unknown }).default ??
+  (ofdModule as unknown as { ofd?: unknown }).ofd ??
+  ofdModule) as typeof ofdModule;
 // worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
 import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.js?raw";
 import Prism from "prismjs";
