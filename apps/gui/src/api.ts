@@ -28,11 +28,6 @@ export type PreviewData = {
   staging_path: string | null;
 };
 
-export type FidelityResult = {
-  pdf_url: string;
-  cached: boolean;
-};
-
 // —— Office 原生秒开层（Rust core-formats 结构化 JSON）——
 export type QuickSpan = { text: string; bold?: boolean; italic?: boolean };
 
@@ -136,8 +131,6 @@ export const api = {
   ) => invoke<number>("extract_entries", { archive, entries, dest, password: password ?? null }),
   previewEntry: (archive: string, entry: string, password?: string | null) =>
     invoke<PreviewData>("preview_entry", { archive, entry, password: password ?? null }),
-  officeFidelity: (source: string, name: string) =>
-    invoke<FidelityResult>("office_fidelity_preview", { source, name }),
   quickOfficePreview: (source: string, name: string) =>
     invoke<QuickOfficeDoc>("quick_office_preview", { source, name }),
   openEntry: (archive: string, entry: string, password?: string | null) =>

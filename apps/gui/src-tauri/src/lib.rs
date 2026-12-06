@@ -265,110 +265,6 @@ fn preview_url(path: &Path) -> String {
     )
 }
 
-#[derive(Debug, Serialize)]
-pub struct FidelityView {
-    /// 转换出的 PDF（preview 协议 URL，可直接 fetch）
-    pub pdf_url: String,
-    /// 本次是否命中缓存
-    pub cached: bool,
-}
-
-/// 高保真转换的并发防抖：同一缓存 key 同时只允许一个转换。
-fn fidelity_inflight() -> &'static Mutex<std::collections::HashSet<String>> {
-    static S: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
-        std::sync::OnceLock::new();
-    S.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
-}
-
-/// 转换脚本版本号：脚本行为变更时 +1，使旧缓存自动失效。
-const FIDELITY_CACHE_VERSION: u32 = 3;
-
-/// 按扩展名返回（转换脚本类型, COM ProgID 候选列表）。
-/// 优先 MS Office，找不到时依次尝试 WPS 对应组件。
-fn fidelity_family(ext: &str) -> Option<(&'static str, &'static str)> {
-    match ext {
-        "doc" | "docx" => Some(("word", "Word.Application;KWPS.Application;WPS.Application")),
-        "xls" | "xlsx" => Some(("excel", "Excel.Application;KET.Application;ET.Application")),
-        "ppt" | "pptx" => Some(("ppt", "PowerPoint.Application;KWPP.Application;WPP.Application")),
-        _ => None,
-    }
-}
-
-/// COM 转 PDF 脚本。路径经环境变量传入，避免命令行转义问题。
-/// 退出码 3 = 本机没有可用的 Office/WPS 组件。
-fn fidelity_ps_script(family: &str) -> &'static str {
-    match family {
-        // 注意：Word 导出后进程常自行崩溃，Quit/Close 可能抛 RPC 异常——
-        // 全部吞掉，成功与否由 Rust 侧检查 PDF 是否产出。
-        "word" => {
-            r#"
-$ErrorActionPreference = 'Stop'
-$app = $null
-foreach ($p in ($env:EZ_PROGIDS -split ';')) { try { $app = New-Object -ComObject $p; break } catch {} }
-if (-not $app) { [Environment]::Exit(3) }
-try {
-  $app.DisplayAlerts = 0
-  $doc = $app.Documents.Open($env:EZ_SRC, $false, $true)
-  $doc.ExportAsFixedFormat($env:EZ_DST, 17)
-  $doc.Close($false)
-} catch {}
-try { $app.Quit() } catch {}
-"#
-        }
-        // Excel：横向纸张 + 适应一页宽（Zoom=false 后 FitToPagesWide 才生效），
-        // 否则宽表会被分页切成多段竖条，第一页只见前三列。
-        "excel" => {
-            r#"
-$ErrorActionPreference = 'Stop'
-$app = $null
-foreach ($p in ($env:EZ_PROGIDS -split ';')) { try { $app = New-Object -ComObject $p; break } catch {} }
-if (-not $app) { [Environment]::Exit(3) }
-try {
-  $app.DisplayAlerts = $false
-  $wb = $app.Workbooks.Open($env:EZ_SRC, 0, $true)
-  foreach ($ws in @($wb.Worksheets)) {
-    if ($ws.Visible -eq -1) {
-      $ws.PageSetup.Zoom = $false
-      $ws.PageSetup.Orientation = 2
-      $ws.PageSetup.FitToPagesWide = 1
-      $ws.PageSetup.FitToPagesTall = 0
-    }
-  }
-  $wb.ExportAsFixedFormat(0, $env:EZ_DST, 0, $false, $true)
-  $wb.Close($false)
-} catch {}
-try { $app.Quit() } catch {}
-"#
-        }
-        // PowerPoint 的 ExportAsFixedFormat 枚举参数在 PS COM 晚绑定下无法传裸 int，
-        // 改用 SaveAs(dst, 32)（ppSaveAsPDF）。
-        "ppt" => {
-            r#"
-$ErrorActionPreference = 'Stop'
-$app = $null
-foreach ($p in ($env:EZ_PROGIDS -split ';')) { try { $app = New-Object -ComObject $p; break } catch {} }
-if (-not $app) { [Environment]::Exit(3) }
-try {
-  $pres = $app.Presentations.Open($env:EZ_SRC, $true, $false, $false)
-  $pres.SaveAs($env:EZ_DST, 32)
-  $pres.Close()
-} catch {}
-try { $app.Quit() } catch {}
-"#
-        }
-        _ => "",
-    }
-}
-
-/// Office 高保真预览：调用本机 Office/WPS 把 doc/docx/xls/xlsx/ppt/pptx 精确排版导出成 PDF。
-/// 结果缓存在 preview 根目录 fidelity/ 下，key 由 文件名+大小+mtime 派生。
-#[tauri::command]
-async fn office_fidelity_preview(source: String, name: String) -> Result<FidelityView, String> {
-    tauri::async_runtime::spawn_blocking(move || office_fidelity_impl(&source, &name))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 /// Office 原生秒开预览：对 staging 落盘文件做 Rust 纯解析（docx/xlsx/pptx），
 /// 返回结构化 JSON。加密/旧格式/损坏/超限返回 Err，由前端降级到富渲染或高保真层。
 #[tauri::command]
@@ -400,140 +296,6 @@ async fn quick_office_preview(source: String, name: String) -> Result<serde_json
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-fn office_fidelity_impl(source: &str, name: &str) -> Result<FidelityView, String> {
-    use std::hash::{Hash, Hasher};
-
-    let src = Path::new(source);
-    let meta = std::fs::metadata(src).map_err(|_| core_i18n::tr("preview.stale"))?;
-    let ext = Path::new(name)
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    let Some((family, progids)) = fidelity_family(&ext) else {
-        return Err(core_i18n::trf("fidelity.unsupported", &[("ext", &ext)]));
-    };
-    let script = fidelity_ps_script(family);
-
-    // 缓存 key：脚本版本 + 文件名 + 大小 + mtime 秒（脚本行为变更时旧缓存自动失效）
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    FIDELITY_CACHE_VERSION.hash(&mut h);
-    name.hash(&mut h);
-    meta.len().hash(&mut h);
-    if let Ok(modified) = meta.modified()
-        && let Ok(d) = modified.duration_since(std::time::UNIX_EPOCH)
-    {
-        d.as_secs().hash(&mut h);
-    }
-    let key = format!("{:016x}", h.finish());
-
-    let dir = preview_root().join("fidelity");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let pdf = dir.join(format!("{key}.pdf"));
-    let tmp = dir.join(format!("{key}.partial.pdf"));
-
-    if pdf.exists() && std::fs::metadata(&pdf).map(|m| m.len() > 0).unwrap_or(false) {
-        return Ok(FidelityView { pdf_url: preview_url(&pdf), cached: true });
-    }
-
-    // 同一文件不允许并发转换
-    let mut inflight = fidelity_inflight().lock().unwrap();
-    if !inflight.insert(key.clone()) {
-        return Err(core_i18n::tr("fidelity.busy").to_string());
-    }
-    drop(inflight);
-
-    let result = run_fidelity_conversion(script, progids, src, &tmp);
-    if result.is_err() {
-        // 清理残留的半成品，避免误当缓存
-        let _ = std::fs::remove_file(&tmp);
-    }
-    fidelity_inflight().lock().unwrap().remove(&key);
-    result?;
-    std::fs::rename(&tmp, &pdf).map_err(|e| e.to_string())?;
-    Ok(FidelityView { pdf_url: preview_url(&pdf), cached: false })
-}
-
-fn run_fidelity_conversion(
-    script: &str,
-    progids: &str,
-    src: &Path,
-    dst: &Path,
-) -> Result<(), String> {
-    #[cfg(windows)]
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-
-    // CREATE_NO_WINDOW：后台转换不弹黑色控制台窗口
-    #[cfg(windows)]
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let mut cmd = Command::new("powershell.exe");
-    let cmd = cmd
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-        .env("EZ_SRC", src)
-        .env("EZ_DST", dst)
-        .env("EZ_PROGIDS", progids)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    let cmd = cmd.creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| core_i18n::trf("fidelity.err.powershell", &[("err", &e.to_string())]))?;
-
-    // 转换大文件可能要十几秒，给 3 分钟上限
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let status;
-    loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(s) => {
-                status = Some(s);
-                break;
-            }
-            None if Instant::now() > deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(core_i18n::tr("fidelity.timeout").to_string());
-            }
-            None => std::thread::sleep(Duration::from_millis(150)),
-        }
-    }
-    let status = status.expect("循环退出时必有状态");
-
-    if status.code() == Some(3) {
-        return Err(core_i18n::tr("fidelity.no_office").to_string());
-    }
-
-    // 关键：Word 导出后进程常自行崩溃，PowerShell 退出时会被 COM 清理拖垮
-    // （非零退出码 + stderr 为空）。成功与否只看 PDF 是否真的产出。
-    let output_ok = std::fs::metadata(dst).map(|m| m.len() > 0).unwrap_or(false);
-    if output_ok {
-        return Ok(());
-    }
-
-    // 真失败：尽量给出可读的原因。stderr 可能是本地编码（GBK），按字节读再 lossy 解码。
-    let stderr_bytes = child
-        .stderr
-        .take()
-        .map(|mut s| {
-            let mut buf = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut s, &mut buf);
-            buf
-        })
-        .unwrap_or_default();
-    let text = String::from_utf8_lossy(&stderr_bytes);
-    let tail = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or(&core_i18n::tr("fidelity.unknown_err"))
-        .to_string();
-    if !status.success() {
-        return Err(core_i18n::trf("fidelity.convert_failed", &[("err", &tail)]));
-    }
-    Err(core_i18n::tr("fidelity.no_pdf").to_string())
 }
 
 #[derive(Default)]
@@ -2560,6 +2322,8 @@ pub fn run() {
             if let Some(root) = nested_root() {
                 let _ = std::fs::remove_dir_all(root);
             }
+            // 清掉旧版高保真预览遗留的缓存目录（该功能已移除）
+            let _ = std::fs::remove_dir_all(preview_root().join("fidelity"));
             // 按设置注册全局热键（Ctrl+Alt+Z）
             apply_hotkey_registration(app.handle(), current_settings().hotkey_enabled);
             // 顶层窗口注册 OLE drop target：接收「拖到任务栏图标」的投递
@@ -2585,7 +2349,6 @@ pub fn run() {
             extract_entries,
             open_entry,
             preview_entry,
-            office_fidelity_preview,
             quick_office_preview,
             add_entries,
             remove_entries,

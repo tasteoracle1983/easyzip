@@ -241,42 +241,18 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         (Lang::EnUs, "preview.unavailable") => "Preview file unavailable",
         (Lang::ZhCn, "preview.stale") => "预览源文件已失效，请重新打开预览",
         (Lang::EnUs, "preview.stale") => "Preview source is stale; reopen the preview",
-        (Lang::ZhCn, "fidelity.no_office") => {
-            "本机未检测到 Microsoft Office 或 WPS，无法进行高保真预览"
-        }
-        (Lang::EnUs, "fidelity.no_office") => {
-            "Microsoft Office or WPS not found; high-fidelity preview unavailable"
-        }
-        (Lang::ZhCn, "fidelity.timeout") => "转换超时（3 分钟），可继续使用快速预览",
-        (Lang::EnUs, "fidelity.timeout") => {
-            "Conversion timed out (3 min); use the quick preview instead"
-        }
-        (Lang::ZhCn, "fidelity.busy") => "此文件正在转换中，请稍候",
-        (Lang::EnUs, "fidelity.busy") => "This file is already being converted; please wait",
-        (Lang::ZhCn, "fidelity.unsupported") => "此格式（.{ext}）暂不支持高保真预览",
-        (Lang::EnUs, "fidelity.unsupported") => "High-fidelity preview is not supported for .{ext}",
-        (Lang::ZhCn, "fidelity.no_pdf") => "Office 未输出 PDF 文件，可能不兼容此文档",
-        (Lang::EnUs, "fidelity.no_pdf") => {
-            "Office did not produce a PDF; the document may be incompatible"
-        }
-        (Lang::ZhCn, "fidelity.convert_failed") => "Office 转换失败：{err}",
-        (Lang::EnUs, "fidelity.convert_failed") => "Office conversion failed: {err}",
-        (Lang::ZhCn, "fidelity.err.powershell") => "无法启动 PowerShell：{err}",
-        (Lang::EnUs, "fidelity.err.powershell") => "Failed to launch PowerShell: {err}",
-        (Lang::ZhCn, "fidelity.unknown_err") => "未知错误",
-        (Lang::EnUs, "fidelity.unknown_err") => "Unknown error",
         (Lang::ZhCn, "preview.err.no_file_name") => "无法取得文件名：{p}",
         (Lang::EnUs, "preview.err.no_file_name") => "Cannot get file name: {p}",
-        (Lang::ZhCn, "quick.protected") => "文件已加密或为旧版二进制 Office 格式，改用高保真预览",
+        (Lang::ZhCn, "quick.protected") => "文件已加密，无法解析预览",
         (Lang::EnUs, "quick.protected") => {
-            "File is encrypted or a legacy binary Office file; falling back to high-fidelity"
+            "File is encrypted; quick preview unavailable"
         }
-        (Lang::ZhCn, "quick.toolarge") => "文件过大，已跳过快速解析，改用高保真预览",
+        (Lang::ZhCn, "quick.toolarge") => "文件过大，已跳过快速解析",
         (Lang::EnUs, "quick.toolarge") => {
-            "File too large for quick parse; falling back to high-fidelity"
+            "File too large for quick parse"
         }
-        (Lang::ZhCn, "quick.malformed") => "文件结构异常，改用高保真预览",
-        (Lang::EnUs, "quick.malformed") => "Malformed file; falling back to high-fidelity",
+        (Lang::ZhCn, "quick.malformed") => "文件结构异常，无法解析预览",
+        (Lang::EnUs, "quick.malformed") => "Malformed file; preview unavailable",
         (Lang::ZhCn, "err.gui_launch_failed") => "EasyZip GUI 启动失败",
         (Lang::EnUs, "err.gui_launch_failed") => "EasyZip GUI failed to start",
 
