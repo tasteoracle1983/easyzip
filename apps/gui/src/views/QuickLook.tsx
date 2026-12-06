@@ -56,12 +56,16 @@ function ensurePdfWorker() {
   pdfWorkerReady = true;
 }
 
-// 非嵌入式 CJK 字体（如数电票 PDF 的 STSong-Light）与标准字体需要 CMap/字体资源，
-// 缺失时 pdf.js 会静默丢弃整段文本（发票数据全部不渲染）。资源随前端打包在 public/pjs6。
+// pdf.js 外置资源（CMap/标准字体/JBIG2 等 WASM 解码器）。两个坑：
+// 1. 非 CJK 嵌入字体（如数电票 STSong-Light）缺 CMap 时 pdf.js 会静默丢文本；
+//    JBIG2 图片型 PDF（电网公文系统导出）缺 WASM 解码器时整页只剩碎片。
+// 2. worker 是 Blob URL 加载的，内部 fetch 相对路径会 "Failed to parse URL"，
+//    因此 cMapUrl/standardFontDataUrl/wasmUrl 必须用 location.origin 绝对路径。
 const PDF_FONT_RESOURCES = {
-  cMapUrl: "/pjs6/cmaps/",
+  cMapUrl: `${location.origin}/pjs6/cmaps/`,
   cMapPacked: true,
-  standardFontDataUrl: "/pjs6/standard_fonts/",
+  standardFontDataUrl: `${location.origin}/pjs6/standard_fonts/`,
+  wasmUrl: `${location.origin}/pjs6/wasm/`,
 };
 
 const EXT_LANG: Record<string, string> = {
