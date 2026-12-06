@@ -7,7 +7,20 @@ import { renderAsync } from "docx-preview";
 import * as XLSX from "xlsx";
 import * as pdfjs from "pdfjs-dist";
 import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from "@aiden0z/pptx-renderer";
-import LiteOfd from "liteofd";// worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
+import * as liteofdNs from "liteofd";// worker 内联为字符串再转 Blob URL：Tauri custom protocol 无法加载独立 assets 文件
+// liteofd dist 是 webpack UMD（module.exports=命名空间对象），不同打包互操作下类可能在
+// ns.default.LiteOfd / ns.LiteOfd / ns.default（直接是类）三种位置，做一次归一化
+const LiteOfd: new () => {
+  parse(file: File | ArrayBuffer | string): Promise<unknown>;
+  render(pageRenderOption?: unknown, style?: string): HTMLElement[];
+} = (() => {
+  const ns = liteofdNs as unknown as Record<string, unknown>;
+  const candidates = [ns?.default && (ns.default as Record<string, unknown>)?.LiteOfd, ns?.LiteOfd, ns?.default];
+  for (const c of candidates) {
+    if (typeof c === "function") return c as typeof LiteOfd;
+  }
+  throw new Error("liteofd: 未找到 LiteOfd 构造器");
+})();
 import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.js?raw";
 import Prism from "prismjs";
 import "prismjs/components/prism-javascript";
@@ -445,10 +458,14 @@ export default function QuickLook({
         if (!container) return;
         container.innerHTML = "";
         const ofdDiv = liteOfd.render(undefined, "background-color: #fff;");
-        if (!ofdDiv) { throw new Error(t("preview.ofdNoPages")); }
-        ofdDiv.style.margin = "0 auto";
-        container.appendChild(ofdDiv);
-        const pages = container.querySelectorAll("[data-page-number], .ofd-page").length || 1;
+        const divs = Array.isArray(ofdDiv) ? ofdDiv : ofdDiv ? [ofdDiv] : [];
+        if (divs.length === 0) { throw new Error(t("preview.ofdNoPages")); }
+        for (const d of divs) {
+          d.style.display = "block";
+          d.style.margin = "0 auto 16px";
+          container.appendChild(d);
+        }
+        const pages = divs.length || container.querySelectorAll("[data-page-number], .ofd-page").length || 1;
         setOfdPages(pages);
       } catch (e) {
         if (!cancelled) setOfdError(e instanceof Error ? e.message : String(e));
