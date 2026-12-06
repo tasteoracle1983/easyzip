@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "^1.4.0",
@@ -32,6 +33,7 @@
     "@types/react-dom": "^18",
     "@vitejs/plugin-react": "^4",
     "autoprefixer": "^10",
+    "patch-package": "^8.0.1",
     "postcss": "^8",
     "tailwindcss": "^3.4",
     "typescript": "^5",

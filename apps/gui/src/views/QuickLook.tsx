@@ -43,6 +43,7 @@ import "prismjs/components/prism-markdown";
 import "prismjs/components/prism-bash";
 import "prismjs/themes/prism.css";
 import type { PreviewData, QuickOfficeDoc } from "../api";
+import { overlayOfdStampAnnots } from "../ofdStamps";
 import { api, friendlyError, humanSize } from "../api";
 import { t } from "../i18n";
 import { Icon } from "../ui";
@@ -471,6 +472,8 @@ export default function QuickLook({
         }
         const pages = divs.length || container.querySelectorAll("[data-page-number], .ofd-page").length || 1;
         setOfdPages(pages);
+        // liteofd 不渲染注释层（发票监制章等 Stamp 注释），自行解析叠加
+        await overlayOfdStampAnnots(bytes, divs);
       } catch (e) {
         if (!cancelled) setOfdError(e instanceof Error ? e.message : String(e));
       }
